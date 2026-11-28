@@ -73,7 +73,11 @@ const unit = site.config.links.distanceUnit;
           card.querySelector("[data-distance]").textContent = (value < 10 ? value.toFixed(1) : Math.round(value)) + " " + unit + " away";
           list.appendChild(card);
         }
+        // Sorting replaces any text filter: every location is shown again, nearest first.
+        input.value = "";
+        for (const card of cards) card.hidden = false;
         const sections = [...document.querySelectorAll("[data-region]")];
+        sections[0].hidden = false;
         sections[0].querySelector("h2").textContent = "Nearest first";
         for (const section of sections.slice(1)) section.remove();
         status.textContent = "Sorted by distance from you. Your position stayed in this browser.";

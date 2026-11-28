@@ -25,7 +25,7 @@ One row per physical location.
 | Column | Required | What it is |
 | --- | --- | --- |
 | `id` | yes | A short stable code that never changes, for example `van-kits`. Other files refer to it. If you use Google Business Profile, set the listing's store code to the same value. |
-| `slug` | no | The URL part. Left empty, it is made from the city and name: `vancouver-kitsilano`. |
+| `slug` | no | The URL part. Left empty, it is made from the city and name: `vancouver-kitsilano`. Names written in a non-Latin script need a slug of their own. |
 | `name` | yes | The short location name without the brand: `Kitsilano`. |
 | `status` | yes | `open`, `coming-soon`, `temporarily-closed` or `closed`. |
 | `opens_on` | for coming-soon | The opening date. |
@@ -34,9 +34,10 @@ One row per physical location.
 | `region_name` | no | The full name, used for hub pages: `British Columbia`. |
 | `postal_code`, `country` | yes | Country is a two-letter code such as `CA` or `US`. |
 | `lat`, `lng` | yes | Coordinates of the entrance. Used for nearby locations, distance sorting and markup. |
-| `phone` | yes | International format is safest: `+16045550142`. North American numbers may be written `(604) 555-0142`. |
+| `phone` | yes | International format: `+16045550142`, `+442079460958`. North American numbers may also be written `(604) 555-0142`. Leave out extensions and the British `(0)`; a number the kit would have to guess at is refused. |
 | `email` | no | Shown on the page when present. |
 | `hours` | for open locations | See the format below. |
+| `special_hours` | no | Holiday and other one-off hours: `2026-12-24 10:00-15:00; 2026-12-25 closed`. Shown on the page, added to the markup and compared with the Google listing. Dates that have passed are ignored. |
 | `neighbourhood` | no | Shown under the heading. |
 | `local_intro` | yes, to be indexed | The paragraph only this location could have. At least 40 words by default. See "Local text" below. |
 | `directions`, `parking` | no | Short practical notes. |
@@ -58,6 +59,11 @@ Mo,We,Fr 08:00-12:00; Mo,We,Fr 13:00-17:00
 ```
 
 Days are `Mo Tu We Th Fr Sa Su`. Times are 24-hour. A day you leave out is treated as closed. Two intervals on one day are written as two entries.
+
+- Closing at midnight is `18:00-00:00` or `18:00-24:00`.
+- A range that ends before it starts runs past midnight: `Fr 22:00-02:00` is Friday night until 2 am on Saturday.
+- Open all day is `00:00-24:00`.
+- Overlapping intervals, and a day listed as both open and closed, are errors.
 
 ### Local text
 

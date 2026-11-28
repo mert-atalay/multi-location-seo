@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "mlseo": {
+      "command": "npx",
+      "args": ["tsx", "cli/mcp.ts"]
+    }
+  }
+}

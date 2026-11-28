@@ -62,6 +62,13 @@ Every page also carries breadcrumbs. Header and footer links exist but are not c
 
 ## Finding codes
 
+### Configuration
+
+| Code | Severity | Meaning |
+| --- | --- | --- |
+| `config/bad-base-url` | error | The site address is empty or is not of the form `https://www.example.com` |
+| `config/bad-time-zone` | error | `site.timeZone` is not a time zone name |
+
 ### Data
 
 | Code | Severity | Meaning |
@@ -90,6 +97,7 @@ Every page also carries breadcrumbs. Header and footer links exist but are not c
 | `content/stale-facts` | by policy | `review_by` has passed |
 | `content/thin-service` | warning | A service description under 30 words |
 | `content/expired-announcement` | note | An announcement past its end date is no longer shown |
+| `content/opening-date-passed` | warning | A coming-soon location whose opening date has passed |
 
 ### Pages and links
 
@@ -115,6 +123,28 @@ Every page also carries breadcrumbs. Header and footer links exist but are not c
 | `built/broken-link`, `built/planned-link-missing` | A link to nowhere, or a planned link the template dropped |
 | `built/sitemap` | The sitemap and the set of indexable pages differ |
 
+### Listings (`npm run mlseo listings`)
+
+| Code | Meaning |
+| --- | --- |
+| `listing/no-place-id` | The row has no `place_id`, so its listing was not read |
+| `listing/status`, `listing/name`, `listing/phone`, `listing/website`, `listing/hours` | The public listing and the data disagree |
+| `listing/low-rating` | Rated below `listings.minRating` |
+| `listing/few-reviews` | Fewer than half the network's median review count |
+| `listing/category` | A primary category different from the one most of your listings use |
+
+### Live site (`npm run mlseo live`)
+
+| Code | Meaning |
+| --- | --- |
+| `live/unreachable` | The page did not answer with status 200 |
+| `live/fact-not-visible` | The street, postal code or phone in the data is not on the page |
+| `live/noindex`, `live/canonical`, `live/h1-count` | The page hides itself, names another page as canonical, or has no single main heading |
+| `live/schema-missing`, `live/schema-invalid`, `live/schema-incomplete` | No usable structured data, or a field missing from it |
+| `live/schema-mismatch`, `live/schema-hours` | The structured data states a different phone, address, position or opening hours |
+
 ## Dates
 
-Checks that depend on the date (stale facts, announcements) use today's date. Set `MLSEO_TODAY=2027-01-15` to see what a future build would say. The demo freezes its date in `examples/northbound/meta.json` so its reports stay the same; your own data folder does not need that file.
+Checks that depend on the date (stale facts, announcements, holiday hours) use today's date in the time zone you set as `site.timeZone`, for example `"America/Toronto"`. Set it. Without it the date comes from the computer running the build, and most build services run in UTC, where the day changes hours before it does at your locations.
+
+Set `MLSEO_TODAY=2027-01-15` to see what a future build would say. The demo freezes its date in `examples/northbound/meta.json` so its reports stay the same; your own data folder does not need that file.

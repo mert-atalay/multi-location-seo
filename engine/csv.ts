@@ -18,7 +18,8 @@ export function parseCsv(text: string): CsvTable {
 
   const endRecord = () => {
     fields.push(field);
-    if (sawAnything && !(fields.length === 1 && fields[0] === "")) {
+    // Rows that are only commas, which spreadsheet exports often leave at the end, are skipped.
+    if (sawAnything && fields.some((value) => value.trim() !== "")) {
       records.push({ line: recordLine, fields });
     }
     field = "";

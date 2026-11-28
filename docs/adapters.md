@@ -35,14 +35,23 @@ The report's "Needs attention" section lists pages that dropped out of the index
 
 The last submission is remembered in `.mlseo/indexnow.json`.
 
+## Rank grid (Google Places API or DataForSEO)
+
+`npm run grid` is described in [local-seo.md](local-seo.md). It needs one of:
+
+- `GOOGLE_MAPS_API_KEY`, with **Places API (New)** enabled (`grid.provider: "places"`, the default). The same key serves the listing check.
+- `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD` (`grid.provider: "dataforseo"`).
+
+Every location to be measured needs its `place_id`. Use `--dry-run` to see how many billed searches a run will make.
+
 ## Listing check (Google Places API)
 
-`npm run mlseo listings` reads each location's public Google listing and reports where it differs from your data: business status, name, phone, website link and hours. It changes nothing.
+`npm run mlseo listings` reads each location's public Google listing and reports where it differs from your data: business status, name, phone, website link and hours. It also lists each listing's primary category, rating and review count, and points out the ones that stand apart from the rest of your network. It changes nothing.
 
 1. Enable **Places API (New)** in Google Cloud and create an API key. Set `GOOGLE_MAPS_API_KEY`.
 2. Put each listing's place id in the `place_id` column. Google's Place ID Finder shows it.
 
-Each run makes one Place Details request per location, which Google bills. Check the current price for the fields used (name, address, phone, website, status, opening hours) before running it on hundreds of locations.
+Each run makes one Place Details request per location, which Google bills. Check the current price for the fields used (name, address, phone, website, status, opening hours, rating, review count, primary category) before running it on hundreds of locations.
 
 ## Google Business Profile sync
 
@@ -51,7 +60,7 @@ The data folder is the source of truth, and the listings follow it.
 | Command | What it does |
 | --- | --- |
 | `npm run mlseo gbp import` | Writes your existing listings to `data/locations.from-gbp.csv`. Nothing on Google changes. |
-| `npm run mlseo gbp diff` | Writes `reports/gbp-sync.md`: every field that differs, for every matched location. Nothing changes. |
+| `npm run mlseo gbp diff` | Writes `reports/gbp-sync.md`: every field that differs (phone, website link, hours, holiday hours, address), for every matched location. Nothing changes. |
 | `npm run mlseo gbp apply` | The same report, and a reminder that nothing changed. |
 | `npm run mlseo gbp apply -- --yes` | Pushes the data's phone, website link and hours to the listings. |
 
@@ -73,8 +82,9 @@ A row is matched to a listing by store code first (the listing's store code equa
 | Phone | yes | The row's number in international format |
 | Website link | yes | The location's own page, not the home page. Add tracking parameters with `listings.websiteParams` in the config. |
 | Regular hours | yes | Only for locations with status `open` |
+| Holiday hours | no | Only with `--only special-hours`. The update replaces every special day on the listing with the upcoming days in the data. |
 | Address | no | Only with `--only address`. Google may ask the business to verify again after an address change. |
-| Name, categories, description, photos, special hours | never | Edit these in Business Profile |
+| Name, categories, description, photos | never | Edit these in Business Profile |
 
 Choose fields with `--only`, for example `npm run mlseo gbp apply -- --yes --only hours`.
 

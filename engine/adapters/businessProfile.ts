@@ -10,14 +10,14 @@
 // either GBP_ACCESS_TOKEN, or GBP_CLIENT_ID + GBP_CLIENT_SECRET + GBP_REFRESH_TOKEN.
 // Scope: https://www.googleapis.com/auth/business.manage
 
-import { WEEK } from "../hours";
-import { normalizePhone } from "../load";
+import { WEEK, isOvernight, upcomingSpecialHours } from "../hours";
+import { normalizePhone, samePhone } from "../load";
 import { slugify } from "../text";
-import type { HoursInterval, Location, Weekday } from "../types";
+import type { HoursInterval, Location, SpecialDay, Weekday } from "../types";
 import type { Fetch } from "./searchConsole";
 
 const API = "https://mybusinessbusinessinformation.googleapis.com/v1";
-const READ_MASK = "name,title,storeCode,phoneNumbers,storefrontAddress,websiteUri,regularHours,latlng,metadata,openInfo";
+const READ_MASK = "name,title,storeCode,phoneNumbers,storefrontAddress,websiteUri,regularHours,specialHours,latlng,metadata,openInfo";
 
 interface GbpTime {
   hours?: number;
@@ -31,6 +31,20 @@ export interface GbpPeriod {
   closeTime?: GbpTime;
 }
 
+interface GbpDate {
+  year: number;
+  month: number;
+  day: number;
+}
+
+export interface GbpSpecialPeriod {
+  startDate: GbpDate;
+  endDate?: GbpDate;
+  openTime?: GbpTime;
+  closeTime?: GbpTime;
+  closed?: boolean;
+}
+
 export interface GbpLocation {
   /** "locations/1234567890" */
   name: string;
@@ -40,6 +54,7 @@ export interface GbpLocation {
   storefrontAddress?: { regionCode?: string; postalCode?: string; administrativeArea?: string; locality?: string; addressLines?: string[] };
   websiteUri?: string;
   regularHours?: { periods?: GbpPeriod[] };
+  specialHours?: { specialHourPeriods?: GbpSpecialPeriod[] };
   latlng?: { latitude?: number; longitude?: number };
   metadata?: { placeId?: string; mapsUri?: string };
   openInfo?: { status?: string };
@@ -96,7 +111,45 @@ export function toGbpHours(hours: HoursInterval[]): GbpPeriod[] {
     const [h, m] = value.split(":").map(Number) as [number, number];
     return { hours: h, ...(m ? { minutes: m } : {}) };
   };
-  return hours.map((h) => ({ openDay: GBP_DAY[h.day], openTime: time(h.opens), closeDay: GBP_DAY[h.day], closeTime: time(h.closes) }));
+  // A range that runs past midnight closes on the following day.
+  const closeDay = (h: HoursInterval) => (isOvernight(h) ? WEEK[(WEEK.indexOf(h.day) + 1) % 7]! : h.day);
+  return hours.map((h) => ({ openDay: GBP_DAY[h.day], openTime: time(h.opens), closeDay: GBP_DAY[closeDay(h)], closeTime: time(h.closes) }));
+}
+
+const isoDate = (d: GbpDate) => `${d.year}-${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}`;
+
+export function fromGbpSpecialHours(periods: GbpSpecialPeriod[] | undefined): SpecialDay[] {
+  const days: SpecialDay[] = [];
+  for (const period of periods ?? []) {
+    const date = isoDate(period.startDate);
+    if (period.closed) days.push({ date, closed: true });
+    else {
+      const closes = hhmm(period.closeTime);
+      days.push({ date, closed: false, opens: hhmm(period.openTime), closes: closes === "00:00" ? "24:00" : closes });
+    }
+  }
+  return days.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export function toGbpSpecialHours(days: SpecialDay[]): GbpSpecialPeriod[] {
+  const date = (iso: string): GbpDate => {
+    const [year, month, day] = iso.split("-").map(Number) as [number, number, number];
+    return { year, month, day };
+  };
+  const time = (value: string): GbpTime => {
+    const [h, m] = value.split(":").map(Number) as [number, number];
+    return { hours: h, ...(m ? { minutes: m } : {}) };
+  };
+  return days.map((d) =>
+    d.closed
+      ? { startDate: date(d.date), endDate: date(d.date), closed: true }
+      : { startDate: date(d.date), endDate: date(d.date), openTime: time(d.opens!), closeTime: time(d.closes!) },
+  );
+}
+
+/** "2026-12-24 10:00-15:00; 2026-12-25 closed", the form used in the locations file. */
+export function specialHoursText(days: SpecialDay[]): string {
+  return days.map((d) => (d.closed ? `${d.date} closed` : `${d.date} ${d.opens}-${d.closes}`)).join("; ");
 }
 
 /** The compact text form used in the locations file. */
@@ -132,7 +185,7 @@ export function matchListings(locations: Location[], listings: GbpLocation[]): {
   return { matched, unmatchedRows, unmatchedListings: listings.filter((g) => !used.has(g.name)) };
 }
 
-export type SyncField = "phone" | "website" | "hours" | "address";
+export type SyncField = "phone" | "website" | "hours" | "special-hours" | "address";
 
 export interface FieldDiff {
   field: SyncField;
@@ -142,9 +195,14 @@ export interface FieldDiff {
   theirs: string;
 }
 
-const digits = (value: string | undefined) => (value ?? "").replace(/\D/g, "");
-const stripUrl = (url: string | undefined) => (url ?? "").split(/[?#]/)[0]!.replace(/\/+$/, "").toLowerCase();
-const addressLine = (l: Location) => (l.unit ? `${l.unit}, ${l.street}` : l.street);
+/** A URL reduced to what matters for comparison: lower-case, no fragment, no trailing slash on the path. */
+function comparableUrl(url: string | undefined, keepQuery: boolean): string {
+  const [beforeHash = ""] = (url ?? "").split("#");
+  const [path = "", query = ""] = beforeHash.split("?");
+  return `${path.replace(/\/+$/, "").toLowerCase()}${keepQuery && query ? `?${query}` : ""}`;
+}
+/** Street first, then the unit, which is the order Business Profile uses and the import reads. */
+const addressLines = (l: Location) => [l.street, ...(l.unit ? [l.unit] : [])];
 const flatAddress = (a: GbpLocation["storefrontAddress"]) =>
   [(a?.addressLines ?? []).join(", "), a?.locality, a?.administrativeArea, a?.postalCode, a?.regionCode].filter(Boolean).join(", ");
 
@@ -154,23 +212,34 @@ export function listingWebsite(pageUrl: string, params: string): string {
 }
 
 /** Where a listing differs from its row. Only fields this tool can write are compared. */
-export function diffListing(location: Location, listing: GbpLocation, pageUrl: string, websiteParams = ""): FieldDiff[] {
+export function diffListing(location: Location, listing: GbpLocation, pageUrl: string, websiteParams = "", today = "0000-00-00"): FieldDiff[] {
   const diffs: FieldDiff[] = [];
   const theirPhone = normalizePhone(listing.phoneNumbers?.primaryPhone ?? "", location.country) ?? listing.phoneNumbers?.primaryPhone ?? "";
-  if (digits(theirPhone) !== digits(location.phone)) diffs.push({ field: "phone", ours: location.phone, theirs: theirPhone || "(none)" });
+  if (!samePhone(theirPhone, location.phone)) diffs.push({ field: "phone", ours: location.phone, theirs: theirPhone || "(none)" });
 
-  if (stripUrl(listing.websiteUri) !== stripUrl(pageUrl)) {
-    diffs.push({ field: "website", ours: listingWebsite(pageUrl, websiteParams), theirs: listing.websiteUri ?? "(none)" });
+  // With tracking parameters configured, the listing must carry exactly those. Without
+  // them, any query string on the listing's link is left alone.
+  const wanted = listingWebsite(pageUrl, websiteParams);
+  const strict = websiteParams !== "";
+  if (comparableUrl(listing.websiteUri, strict) !== comparableUrl(wanted, strict)) {
+    diffs.push({ field: "website", ours: wanted, theirs: listing.websiteUri ?? "(none)" });
   }
   if (location.status === "open") {
     const ours = hoursText(location.hours);
     const theirs = hoursText(fromGbpHours(listing.regularHours?.periods));
     if (ours !== theirs) diffs.push({ field: "hours", ours, theirs: listing.regularHours?.periods ? theirs : "(none)" });
   }
-  const oursAddress = [addressLine(location), location.city, location.region, location.postalCode, location.country].join(", ");
+  if (location.status === "open") {
+    // Only dates that have not passed are compared; old holidays on either side are noise.
+    const ours = specialHoursText(upcomingSpecialHours(location.specialHours, today));
+    const theirs = specialHoursText(upcomingSpecialHours(fromGbpSpecialHours(listing.specialHours?.specialHourPeriods), today));
+    if (ours !== theirs) diffs.push({ field: "special-hours", ours: ours || "(none)", theirs: theirs || "(none)" });
+  }
+  const oursAddress = [...addressLines(location), location.city, location.region, location.postalCode, location.country].join(", ");
   const theirsAddress = flatAddress(listing.storefrontAddress);
-  const norm = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
-  if (norm(oursAddress) !== norm(theirsAddress)) diffs.push({ field: "address", ours: oursAddress, theirs: theirsAddress || "(none)" });
+  // Compared part by part and without regard to order, so "Unit 4, 12 Main St" equals "12 Main St, Unit 4".
+  const parts = (value: string) => value.split(",").map((part) => part.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")).filter(Boolean).sort().join("|");
+  if (parts(oursAddress) !== parts(theirsAddress)) diffs.push({ field: "address", ours: oursAddress, theirs: theirsAddress || "(none)" });
   return diffs;
 }
 
@@ -181,10 +250,11 @@ export interface ListingPatch {
 
 /**
  * The PATCH that makes the listing agree with the row, for the chosen fields.
- * The address is only included when asked for by name, because Google may ask the
- * business to verify again after an address change.
+ * Two fields are only included when asked for by name. The address, because Google may
+ * ask the business to verify again after an address change. Special hours, because the
+ * update replaces every special day on the listing, including ones the data does not have.
  */
-export function buildPatch(location: Location, diffs: FieldDiff[], fields: SyncField[], pageUrl: string, websiteParams = ""): ListingPatch | null {
+export function buildPatch(location: Location, diffs: FieldDiff[], fields: SyncField[], pageUrl: string, websiteParams = "", today = "0000-00-00"): ListingPatch | null {
   const body: Partial<GbpLocation> = {};
   const mask: string[] = [];
   for (const diff of diffs) {
@@ -198,13 +268,17 @@ export function buildPatch(location: Location, diffs: FieldDiff[], fields: SyncF
     } else if (diff.field === "hours") {
       body.regularHours = { periods: toGbpHours(location.hours) };
       mask.push("regularHours");
+    } else if (diff.field === "special-hours") {
+      // This replaces every special day on the listing with the upcoming days in the data.
+      body.specialHours = { specialHourPeriods: toGbpSpecialHours(upcomingSpecialHours(location.specialHours, today)) };
+      mask.push("specialHours");
     } else {
       body.storefrontAddress = {
         regionCode: location.country,
         postalCode: location.postalCode,
         administrativeArea: location.region,
         locality: location.city,
-        addressLines: [addressLine(location)],
+        addressLines: addressLines(location),
       };
       mask.push("storefrontAddress");
     }
@@ -245,6 +319,7 @@ export function listingToRow(listing: GbpLocation, brandName: string, today: str
     lng: listing.latlng?.longitude !== undefined ? String(listing.latlng.longitude) : "",
     phone: normalizePhone(listing.phoneNumbers?.primaryPhone ?? "", country) ?? listing.phoneNumbers?.primaryPhone ?? "",
     hours: hoursText(fromGbpHours(listing.regularHours?.periods)),
+    special_hours: specialHoursText(upcomingSpecialHours(fromGbpSpecialHours(listing.specialHours?.specialHourPeriods), today)),
     place_id: listing.metadata?.placeId ?? "",
     verified_on: today,
     review_by: "",

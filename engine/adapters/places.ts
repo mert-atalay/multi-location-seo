@@ -6,6 +6,7 @@
 // the most common faults in multi-location search. This finds it before a customer does.
 
 import { WEEK, formatTime } from "../hours";
+import { samePhone } from "../load";
 import type { Finding, Location } from "../types";
 import type { Fetch } from "./searchConsole";
 
@@ -15,12 +16,15 @@ export interface PlaceDetails {
   internationalPhoneNumber?: string;
   websiteUri?: string;
   businessStatus?: string;
+  rating?: number;
+  userRatingCount?: number;
+  primaryTypeDisplayName?: { text?: string };
   regularOpeningHours?: {
     periods?: { open?: { day?: number; hour?: number; minute?: number }; close?: { day?: number; hour?: number; minute?: number } }[];
   };
 }
 
-const FIELDS = "displayName,formattedAddress,internationalPhoneNumber,websiteUri,businessStatus,regularOpeningHours";
+const FIELDS = "displayName,formattedAddress,internationalPhoneNumber,websiteUri,businessStatus,regularOpeningHours,rating,userRatingCount,primaryTypeDisplayName";
 
 export async function fetchPlace(fetcher: Fetch, apiKey: string, placeId: string): Promise<PlaceDetails> {
   const response = await fetcher(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}`, {
@@ -35,7 +39,13 @@ const hhmm = (hour = 0, minute = 0) => `${String(hour).padStart(2, "0")}:${Strin
 /** Google's periods (Sunday is day 0) as "Mo 09:00-18:00" strings, for comparison with our rows. */
 export function listingHours(place: PlaceDetails): Set<string> {
   const out = new Set<string>();
-  for (const period of place.regularOpeningHours?.periods ?? []) {
+  const periods = place.regularOpeningHours?.periods ?? [];
+  // A place that never closes is returned as one period that opens on Sunday at midnight and has no close.
+  const first = periods[0];
+  if (periods.length === 1 && first && !first.close && first.open?.day === 0 && !first.open.hour && !first.open.minute) {
+    return new Set(WEEK.map((day) => `${day} 00:00-24:00`));
+  }
+  for (const period of periods) {
     if (period.open?.day === undefined) continue;
     const day = WEEK[(period.open.day + 6) % 7]!;
     const closes = period.close ? hhmm(period.close.hour, period.close.minute) : "24:00";
@@ -43,8 +53,6 @@ export function listingHours(place: PlaceDetails): Set<string> {
   }
   return out;
 }
-
-const digits = (value: string) => value.replace(/\D/g, "");
 
 export function compareListing(location: Location, place: PlaceDetails, brandName: string, pageUrl: string): Finding[] {
   const findings: Finding[] = [];
@@ -60,7 +68,7 @@ export function compareListing(location: Location, place: PlaceDetails, brandNam
   if (name && !name.toLowerCase().includes(brandName.toLowerCase())) {
     differ("listing/name", `The listing is named "${name}", which does not contain "${brandName}".`, "Check that place_id points at the right listing.");
   }
-  if (place.internationalPhoneNumber && digits(place.internationalPhoneNumber) !== digits(location.phone)) {
+  if (place.internationalPhoneNumber && !samePhone(place.internationalPhoneNumber, location.phone)) {
     differ("listing/phone", `The listing shows ${place.internationalPhoneNumber}; the data has ${location.phone}.`, fixBoth);
   }
   if (!place.websiteUri) {
@@ -87,6 +95,42 @@ export function compareListing(location: Location, place: PlaceDetails, brandNam
         `Hours differ. Data only: ${onlyOurs.join(", ") || "none"}. Listing only: ${onlyTheirs.join(", ") || "none"}.`,
         fixBoth,
       );
+    }
+  }
+  return findings;
+}
+
+export interface ListingHealth {
+  locationId: string;
+  name: string;
+  status: string;
+  category: string;
+  rating?: number;
+  reviews?: number;
+  differences: number;
+}
+
+/**
+ * Findings that only make sense across the whole network: a location rated well below
+ * the floor you set, or with far fewer reviews than its sister locations.
+ */
+export function networkFindings(rows: ListingHealth[], minRating: number): Finding[] {
+  const findings: Finding[] = [];
+  const counts = rows.map((r) => r.reviews).filter((n): n is number => n !== undefined).sort((a, b) => a - b);
+  const median = counts.length > 0 ? counts[Math.floor(counts.length / 2)]! : 0;
+  const categories = new Map<string, number>();
+  for (const row of rows) if (row.category) categories.set(row.category, (categories.get(row.category) ?? 0) + 1);
+  const commonCategory = [...categories.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  for (const row of rows) {
+    const where = `${row.locationId} (${row.name})`;
+    if (row.rating !== undefined && row.rating < minRating) {
+      findings.push({ code: "listing/low-rating", severity: "warning", where, message: `Rated ${row.rating.toFixed(1)} from ${row.reviews ?? 0} reviews (your floor is ${minRating.toFixed(1)}).`, fix: "Read the recent reviews for a repeated complaint, and reply to them." });
+    }
+    if (row.reviews !== undefined && counts.length >= 3 && median >= 10 && row.reviews < median / 2) {
+      findings.push({ code: "listing/few-reviews", severity: "info", where, message: `${row.reviews} reviews; the network median is ${median}.`, fix: "Ask this location to invite reviews the way the others do." });
+    }
+    if (commonCategory && row.category && row.category !== commonCategory && categories.get(commonCategory)! >= rows.length / 2) {
+      findings.push({ code: "listing/category", severity: "warning", where, message: `Primary category is "${row.category}"; most of your listings use "${commonCategory}".`, fix: "Check the primary category in Business Profile. It is one of the strongest local ranking inputs." });
     }
   }
   return findings;

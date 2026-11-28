@@ -1,7 +1,12 @@
 // Small text helpers shared by the checks and the page templates.
 
+// Letters that Unicode decomposition does not reduce to a base letter.
+const TRANSLITERATE: Record<string, string> = { ł: "l", Ł: "l", ø: "o", Ø: "o", ß: "ss", ı: "i", æ: "ae", Æ: "ae", œ: "oe", Œ: "oe", đ: "d", Đ: "d", þ: "th", Þ: "th", ð: "d", Ð: "d" };
+
+/** A URL-safe form of a name. Returns "" when the name has no Latin letters or digits at all. */
 export function slugify(value: string): string {
   return value
+    .replace(/[łŁøØßıæÆœŒđĐþÞðÐ]/g, (ch) => TRANSLITERATE[ch] ?? ch)
     .normalize("NFKD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
@@ -12,8 +17,16 @@ export function slugify(value: string): string {
 
 export const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+
+/**
+ * The words of a text, lower-cased. Word boundaries come from Unicode rules, so languages
+ * written without spaces, such as Japanese or Thai, are counted properly.
+ */
 export function words(value: string): string[] {
-  return value.toLowerCase().match(/[\p{L}\p{N}]+(?:['’][\p{L}]+)?/gu) ?? [];
+  const out: string[] = [];
+  for (const part of segmenter.segment(value.toLowerCase())) if (part.isWordLike) out.push(part.segment);
+  return out;
 }
 
 export function wordCount(value: string): number {
@@ -57,11 +70,13 @@ export function clip(value: string, max: number): string {
   return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,;:.]+$/, "")}…`;
 }
 
-const PLACEHOLDERS = /\b(lorem ipsum|tbd|todo|xxx+|placeholder|coming soon text)\b|\[[^\]]*\]|\{\w+\}/i;
+// Upper-case only, so the Spanish word "todo" and the like are not mistaken for a note to self.
+const SHOUTED = /\b(TBD|TODO|TBC|XXX+)\b/;
+const FILLER = /lorem ipsum|\{\w+\}|\[[^\]]*\b(confirm|insert|add|fill|update|todo|tbd|tbc|placeholder|xx+)\b[^\]]*\]/i;
 
 /** True when text still contains filler such as "TBD", "[confirm hours]" or an unfilled {token}. */
 export function hasPlaceholder(value: string): boolean {
-  return PLACEHOLDERS.test(value);
+  return SHOUTED.test(value) || FILLER.test(value);
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
