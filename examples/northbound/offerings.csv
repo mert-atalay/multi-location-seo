@@ -1,0 +1,40 @@
+location_id,service_id,price_from,local_note
+van-kits,tune-up,85,
+van-kits,rentals,12,"Rentals are the busiest part of the Kitsilano shop from May to September. The fleet here is mostly step-through city bikes and e-bikes, because the usual trip is along the seawall to Stanley Park and back, about 22 kilometres and almost flat. Child seats and two trailers are kept at this shop. Returns are accepted until fifteen minutes before closing."
+van-kits,fitting,180,
+van-mtp,tune-up,85,"Mount Pleasant runs a commuter drop-off: leave the bike before 9 am with a note of what is wrong, and flats, brake pads, cables and gear adjustments are done by 5 pm the same day. Frame alignment and crash inspections for all three Vancouver-area shops are done on the alignment table here, so allow two extra days for those."
+van-mtp,wheels,320,
+van-mtp,ebike,110,"The Mount Pleasant workshop has the group's only cargo e-bike lift in British Columbia, rated for 80 kilograms, so long-tail and front-loader cargo bikes are serviced here and not at Kitsilano. Bosch and Shimano diagnostics are done on site. Brose drive units are sent out, which adds about a week."
+van-mtp,fitting,180,
+nvan-lons,tune-up,95,"Service at Lonsdale is built around mountain bikes. Fork lowers service, air can service and full damper rebuilds are done in the shop for Fox and RockShox, with most seal kits in stock. Tubeless setup, brake bleeds and dropper post service are booked as single jobs. In July and August the wait for suspension work is about ten days."
+nvan-lons,wheels,340,
+nvan-lons,rentals,25,
+vic-fern,tune-up,80,
+vic-fern,wheels,310,
+cal-belt,tune-up,85,"From late October the Beltline workshop offers a winter conversion: studded tires fitted, cables replaced with sealed sets, bearings repacked with low-temperature grease and a full fender check. Bring the bike in before the first snowfall if you can, because the wait goes from two days to two weeks once the pathways freeze."
+cal-belt,ebike,110,
+cal-belt,fitting,180,
+cal-brid,tune-up,85,
+cal-brid,ebike,110,"Bridgeland services family and cargo e-bikes, and it is the Calgary shop to visit for child seat, trailer and passenger kit fitting on an electric bike. The back lot is fenced, so you can test ride a loaded cargo bike with the children on board before taking it onto the road. Bosch and Shimano systems only."
+cal-brid,rentals,15,
+edm-strath,tune-up,75,
+edm-strath,wheels,300,
+tor-les,tune-up,90,
+tor-les,ebike,120,"The Leslieville entrance is level with the pavement and two metres wide, which makes it the only Toronto shop that can take trikes, long cargo bikes and adaptive cycles without lifting them. Two mechanics are Bosch certified. Battery capacity tests take about three hours, so drop the battery off before noon for a same-day result."
+tor-les,rentals,15,
+tor-les,fitting,190,
+tor-junc,tune-up,90,
+tor-junc,wheels,330,"Every wheel ordered at an Ontario shop is built in the front window at The Junction. Rims from 20 inch to 29 inch and spokes in two millimetre steps are on the wall, so a standard build is ready in three working days and a rush build can be done overnight for a fee. You are welcome to watch, and the builders will explain what they are doing."
+tor-junc,fitting,190,
+ott-hint,tune-up,85,"Hintonburg offers winter storage with service: the bike is tuned in January, when the workshop is quiet, and kept indoors until you ask for it in spring. Storage runs from December 1 to April 30 and includes the standard tune-up. Skate sharpening is done at the counter while you wait on the days the canal is open."
+ott-hint,wheels,320,
+ott-hint,rentals,20,
+sea-frem,tune-up,90,"Most service at Fremont is wet-weather work. The rain package covers full-length fenders fitted and aligned, new brake pads, a drivetrain degrease and a chain wear check, and it is done in one day if the bike is dropped at the trail door before 10 am. The outdoor air and tool stand is free and open all night."
+sea-frem,ebike,115,
+sea-frem,rentals,14,
+sea-frem,fitting,175,
+sea-cap,ebike,,
+sea-cap,tune-up,,
+pdx-alb,tune-up,85,
+pdx-alb,wheels,315,"Portland builds more dynamo wheels than the rest of the group combined. SON and Shimano dynamo hubs are stocked in 32 and 36 hole, and the shop wires the headlight and tail light as part of the build so the bike leaves with working lights. Touring and randonneur wheels are tied and soldered on request."
+pdx-alb,fitting,175,

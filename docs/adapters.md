@@ -1,0 +1,88 @@
+# Connected services
+
+Everything here is optional. The site builds without any key. Put keys in `.env` (copy `.env.example`); that file is in `.gitignore` and must stay out of version control.
+
+**How these were tested.** Each adapter follows the provider's published API and has unit tests that replace `fetch` with a stand-in, so the request it sends and the way it reads the answer are checked. They have not been run against live accounts as part of this project. Start with the read-only commands and read the report before using anything that writes.
+
+## Google Sheets as the data source
+
+1. Put each table on its own tab, with the column names from [data.md](data.md) in the first row.
+2. File > Share > Publish to web. Choose the tab and "Comma-separated values". Copy the link.
+3. Add it under `sources` in `mlseo.config.ts`, keyed by file name (`"locations.csv"`).
+4. `npm run mlseo pull`, then `git diff data/` to see what changed, then `npm run check`.
+
+A published sheet is readable by anyone with the link. Do not keep anything in it that is not meant to appear on the website.
+
+## Index monitoring (Google Search Console)
+
+`npm run mlseo index-status` asks the URL Inspection API about the pages in your sitemap and writes `reports/index-status.md`.
+
+1. In Google Cloud, create a project, enable the **Google Search Console API**, and create a service account with a JSON key.
+2. In Search Console, open Settings > Users and permissions and add the service account's email address as a user.
+3. Set `GSC_PROPERTY` exactly as Search Console names the property (`sc-domain:example.com` or `https://www.example.com/`) and `GOOGLE_APPLICATION_CREDENTIALS` to the path of the key file.
+
+Google allows about 2,000 inspections per property per day. The command checks 200 URLs per run by default (`--limit`), starting with the ones checked longest ago, and keeps its history in `.mlseo/index-status.json`. Commit that file, or cache it in CI, so each run continues where the last one stopped.
+
+The report's "Needs attention" section lists pages that dropped out of the index, pages Google has not indexed, and pages where Google chose a different canonical.
+
+## IndexNow
+
+`npm run mlseo indexnow` sends the URLs whose last-modified date changed since the last submission. Bing, Yandex, Naver, Seznam and Yep take part. Google does not.
+
+1. Choose a key: 8 to 128 letters, digits or hyphens. Set `INDEXNOW_KEY`, in `.env` and in your host's build environment.
+2. Build and deploy. The build writes `<key>.txt` to the site root, which proves you own the site.
+3. Run `npm run mlseo indexnow` after each deploy. Use `--dry-run` to see the list first and `--all` to send everything.
+
+The last submission is remembered in `.mlseo/indexnow.json`.
+
+## Listing check (Google Places API)
+
+`npm run mlseo listings` reads each location's public Google listing and reports where it differs from your data: business status, name, phone, website link and hours. It changes nothing.
+
+1. Enable **Places API (New)** in Google Cloud and create an API key. Set `GOOGLE_MAPS_API_KEY`.
+2. Put each listing's place id in the `place_id` column. Google's Place ID Finder shows it.
+
+Each run makes one Place Details request per location, which Google bills. Check the current price for the fields used (name, address, phone, website, status, opening hours) before running it on hundreds of locations.
+
+## Google Business Profile sync
+
+The data folder is the source of truth, and the listings follow it.
+
+| Command | What it does |
+| --- | --- |
+| `npm run mlseo gbp import` | Writes your existing listings to `data/locations.from-gbp.csv`. Nothing on Google changes. |
+| `npm run mlseo gbp diff` | Writes `reports/gbp-sync.md`: every field that differs, for every matched location. Nothing changes. |
+| `npm run mlseo gbp apply` | The same report, and a reminder that nothing changed. |
+| `npm run mlseo gbp apply -- --yes` | Pushes the data's phone, website link and hours to the listings. |
+
+### Setup
+
+1. Ask Google for access to the Business Profile APIs for your Cloud project (the "GBP API access" request form). Approval can take several days.
+2. Enable **My Business Business Information API** and **My Business Account Management API**.
+3. Create an OAuth client and obtain a refresh token for a user who manages the listings, with the scope `https://www.googleapis.com/auth/business.manage`.
+4. Set `GBP_ACCOUNT` (`accounts/<number>`), `GBP_CLIENT_ID`, `GBP_CLIENT_SECRET` and `GBP_REFRESH_TOKEN`.
+
+### Matching rows to listings
+
+A row is matched to a listing by store code first (the listing's store code equals the row's `id`), then by `place_id`. Unmatched rows and unmatched listings are both listed in the report. Setting the store code of every listing to your `id` is the most reliable way.
+
+### What is pushed
+
+| Field | Pushed by default | Notes |
+| --- | --- | --- |
+| Phone | yes | The row's number in international format |
+| Website link | yes | The location's own page, not the home page. Add tracking parameters with `listings.websiteParams` in the config. |
+| Regular hours | yes | Only for locations with status `open` |
+| Address | no | Only with `--only address`. Google may ask the business to verify again after an address change. |
+| Name, categories, description, photos, special hours | never | Edit these in Business Profile |
+
+Choose fields with `--only`, for example `npm run mlseo gbp apply -- --yes --only hours`.
+
+Google reviews edits before showing them, which can take from minutes to a few days, and it can reject an edit. Run `gbp diff` again later to confirm the listing changed.
+
+### A safe first run
+
+1. `npm run mlseo gbp diff` and read `reports/gbp-sync.md` from top to bottom.
+2. For every difference, find out which side is right. If the listing is right, fix the row.
+3. Run `gbp diff` again until only differences you want to push remain.
+4. `npm run mlseo gbp apply -- --yes --only hours` for one field first.

@@ -1,0 +1,72 @@
+---
+import "../styles/site.css";
+import { absolute, pageSchema } from "../../engine/jsonld";
+import { breadcrumbs, navLinks } from "../../engine/links";
+import type { PlannedPage } from "../../engine/types";
+import { brand, site } from "../lib/view";
+
+interface Props {
+  page: PlannedPage;
+}
+const { page } = Astro.props;
+const canonical = absolute(site, page.path);
+const nav = navLinks(site);
+const trail = breadcrumbs(site, page);
+// "<" is escaped so no data value can close the script tag.
+const schema = JSON.stringify(pageSchema(site, page)).replace(/</g, "\\u003c");
+---
+<!doctype html>
+<html lang={site.config.site.locale}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{page.title}</title>
+    <meta name="description" content={page.description} />
+    <link rel="canonical" href={canonical} />
+    {!page.index && <meta name="robots" content="noindex, follow" />}
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content={brand.name} />
+    <meta property="og:title" content={page.title} />
+    <meta property="og:description" content={page.description} />
+    <meta property="og:url" content={canonical} />
+    <script type="application/ld+json" set:html={schema} />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="wrap">
+        <a class="brand" href="/">{brand.name}</a>
+        <nav class="site-nav" aria-label="Main">
+          {nav.header.map((item) => (
+            <a href={item.path} aria-current={page.path === item.path ? "page" : undefined}>{item.name}</a>
+          ))}
+        </nav>
+      </div>
+    </header>
+    <main>
+      <div class="wrap">
+        {trail.length > 0 && (
+          <nav class="crumbs" aria-label="Breadcrumb">
+            <ol>
+              {trail.map((crumb) => <li><a href={crumb.path}>{crumb.name}</a></li>)}
+              <li aria-current="page">{page.h1}</li>
+            </ol>
+          </nav>
+        )}
+        <slot />
+      </div>
+    </main>
+    <footer class="site-footer">
+      <div class="wrap">
+        {nav.footer.length > 0 && (
+          <>
+            <strong>Locations by area</strong>
+            <ul>
+              {nav.footer.map((item) => <li><a href={item.path}>{item.name}</a></li>)}
+            </ul>
+          </>
+        )}
+        <p class="small">{brand.legalName ?? brand.name}{brand.email && <> · <a href={`mailto:${brand.email}`}>{brand.email}</a></>}</p>
+      </div>
+    </footer>
+  </body>
+</html>

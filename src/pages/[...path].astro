@@ -1,0 +1,31 @@
+---
+// Every page of the site is rendered here, from the page plan. If a page is not in the
+// plan it is not built, and every page in the plan has passed the checks.
+import Base from "../layouts/Base.astro";
+import { site } from "../lib/view";
+import Finder from "../templates/Finder.astro";
+import Home from "../templates/Home.astro";
+import Hub from "../templates/Hub.astro";
+import LocationPage from "../templates/Location.astro";
+import ServicePage from "../templates/Service.astro";
+import ServiceLocation from "../templates/ServiceLocation.astro";
+import Services from "../templates/Services.astro";
+
+export function getStaticPaths() {
+  return site.pages.map((page) => ({
+    params: { path: page.path === "/" ? undefined : page.path.replace(/^\/|\/$/g, "") },
+    props: { id: page.id },
+  }));
+}
+
+const page = site.pageById.get(Astro.props.id)!;
+---
+<Base page={page}>
+  {page.family === "home" && <Home page={page} />}
+  {page.family === "finder" && <Finder page={page} />}
+  {(page.family === "region" || page.family === "city") && <Hub page={page} />}
+  {page.family === "location" && <LocationPage page={page} />}
+  {page.family === "services" && <Services page={page} />}
+  {page.family === "service" && <ServicePage page={page} />}
+  {page.family === "service-location" && <ServiceLocation page={page} />}
+</Base>

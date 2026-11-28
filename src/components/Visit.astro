@@ -1,0 +1,63 @@
+---
+// The facts a visitor needs: address, phone, hours, directions. The structured data on
+// the page is written from the same record, so it always says what this box says.
+import { weekTable } from "../../engine/hours";
+import { displayName, mapUrl } from "../../engine/jsonld";
+import { displayPhone } from "../../engine/load";
+import { formatDate } from "../../engine/text";
+import type { Location } from "../../engine/types";
+import { brand, cityLine, site } from "../lib/view";
+
+interface Props {
+  location: Location;
+  heading?: string;
+}
+const { location, heading = "Visit" } = Astro.props;
+const table = weekTable(location.hours, site.config.site.hourFormat);
+const bookingUrl = location.bookingUrl ?? brand.bookingUrl;
+const locale = site.config.site.locale;
+---
+<aside class="visit" aria-label={`${displayName(site, location)} details`}>
+  <h2>{heading}</h2>
+  <address>
+    <strong>{displayName(site, location)}</strong><br />
+    {location.unit && <>{location.unit}, </>}{location.street}<br />
+    {cityLine(location)}
+  </address>
+  <p class="small"><a href={mapUrl(site, location)} rel="noopener">Get directions</a></p>
+
+  <h3>Phone</h3>
+  <a class="phone" href={`tel:${location.phone}`}>{displayPhone(location.phone)}</a>
+  {location.email && <p class="small"><a href={`mailto:${location.email}`}>{location.email}</a></p>}
+
+  {location.status === "open" && (
+    <>
+      <h3>Hours</h3>
+      <table class="hours">
+        <tbody>
+          {table.map((day) => (
+            <tr class={day.intervals.length === 0 ? "closed" : undefined}>
+              <th scope="row">{day.name}</th>
+              <td>{day.text}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  )}
+  {location.status === "coming-soon" && <p class="tag warn">Opens {formatDate(location.opensOn!, locale)}</p>}
+  {location.status === "temporarily-closed" && <p class="tag warn">Temporarily closed</p>}
+
+  {location.manager && (
+    <>
+      <h3>Manager</h3>
+      <p>{location.manager}</p>
+    </>
+  )}
+  {bookingUrl && location.status === "open" && (
+    <div class="actions">
+      <a class="button" href={bookingUrl}>{brand.bookingLabel ?? "Book now"}</a>
+    </div>
+  )}
+  <p class="small muted" style="margin-top:1.1rem;margin-bottom:0">Details confirmed {formatDate(location.verifiedOn, locale)}.</p>
+</aside>

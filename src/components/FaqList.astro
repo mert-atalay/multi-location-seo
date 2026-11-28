@@ -1,0 +1,23 @@
+---
+// Questions and answers, visible on the page. FAQPage markup is written only for these.
+import type { Faq } from "../../engine/types";
+
+interface Props {
+  faqs: Faq[];
+  heading?: string;
+}
+const { faqs, heading = "Common questions" } = Astro.props;
+---
+{faqs.length > 0 && (
+  <section>
+    <h2>{heading}</h2>
+    <div class="faq">
+      {faqs.map((faq) => (
+        <details>
+          <summary>{faq.question}</summary>
+          <p>{faq.answer}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+)}

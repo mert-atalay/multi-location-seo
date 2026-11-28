@@ -1,0 +1,4 @@
+{
+  "note": "Demo data. Northbound Cycle, its addresses and its phone numbers are invented. frozenDate keeps the demo reports the same from day to day; your own data folder does not need this file.",
+  "frozenDate": "2026-11-28"
+}

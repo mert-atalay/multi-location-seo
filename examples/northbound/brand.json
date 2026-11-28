@@ -1,0 +1,14 @@
+{
+  "name": "Northbound Cycle",
+  "legalName": "Northbound Cycle Works Ltd.",
+  "schemaType": "BikeStore",
+  "category": "bike shop",
+  "tagline": "Neighbourhood bike shops that fix what you ride",
+  "description": "Northbound Cycle is a group of neighbourhood bike shops in Western Canada, Ontario and the Pacific Northwest. Each shop repairs any brand of bike, builds wheels by hand and fits riders to their bikes.",
+  "email": "hello@northbound.example",
+  "priceRange": "$$",
+  "currency": "CAD",
+  "bookingUrl": "https://book.northbound.example/",
+  "bookingLabel": "Book a service",
+  "sameAs": []
+}

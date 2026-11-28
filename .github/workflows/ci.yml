@@ -1,0 +1,28 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      # Checks the data, builds every page, then audits the built HTML against the plan.
+      - run: npm run build
+      - name: Check the committed example reports are current
+        run: |
+          cp reports/check.md docs/example-check.md
+          cp reports/audit.md docs/example-audit.md
+          git diff --exit-code docs/example-check.md docs/example-audit.md

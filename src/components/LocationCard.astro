@@ -1,0 +1,25 @@
+---
+// One location in a list: name, address, phone and today's status.
+import { displayPhone } from "../../engine/load";
+import { displayName } from "../../engine/jsonld";
+import { formatDate } from "../../engine/text";
+import type { Location, PlannedPage } from "../../engine/types";
+import { cityLine, site } from "../lib/view";
+
+interface Props {
+  location: Location;
+  page: PlannedPage;
+  /** Shown after the address, for example "4.2 km away". */
+  note?: string;
+}
+const { location, page, note } = Astro.props;
+const searchText = [location.name, location.city, location.regionName, location.region, location.neighbourhood ?? "", location.postalCode].join(" ").toLowerCase();
+---
+<li class="card" data-location data-lat={location.lat} data-lng={location.lng} data-search={searchText}>
+  <h3><a href={page.path}>{displayName(site, location)}</a></h3>
+  {location.status === "coming-soon" && <span class="tag warn">Opens {formatDate(location.opensOn!, site.config.site.locale)}</span>}
+  {location.status === "temporarily-closed" && <span class="tag warn">Temporarily closed</span>}
+  <p>{location.street}<br />{cityLine(location)}</p>
+  <p class="meta"><a href={`tel:${location.phone}`}>{displayPhone(location.phone)}</a></p>
+  <p class="meta" data-distance>{note}</p>
+</li>

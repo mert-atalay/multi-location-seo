@@ -1,0 +1,86 @@
+---
+import LocationCard from "../components/LocationCard.astro";
+import { regionGroups } from "../../engine/links";
+import type { PlannedPage } from "../../engine/types";
+import { site } from "../lib/view";
+
+interface Props { page: PlannedPage }
+const { page } = Astro.props;
+const groups = regionGroups(site);
+const total = groups.reduce((sum, g) => sum + g.locations.length, 0);
+const unit = site.config.links.distanceUnit;
+---
+<h1>{page.h1}</h1>
+<p class="lead">{total} locations. Filter the list, or sort it by how far each one is from you.</p>
+
+<div class="finder-tools">
+  <input type="search" id="finder-q" placeholder="Filter by city, area or postal code" aria-label="Filter locations" autocomplete="off" />
+  <button class="button quiet" type="button" id="finder-near">Sort by distance from me</button>
+</div>
+<p class="finder-status" id="finder-status" aria-live="polite"></p>
+
+{groups.map((group) => (
+  <section data-region>
+    <h2>{group.page ? <a href={group.page.path}>{group.regionName}</a> : group.regionName}</h2>
+    <ul class="grid">
+      {group.locations.map(({ location, page: locationPage }) => <LocationCard location={location} page={locationPage} />)}
+    </ul>
+  </section>
+))}
+
+<script is:inline define:vars={{ unit }}>
+  // Progressive enhancement only: the list above is complete without this script.
+  const cards = [...document.querySelectorAll("[data-location]")];
+  const status = document.getElementById("finder-status");
+  const input = document.getElementById("finder-q");
+
+  input.addEventListener("input", () => {
+    const q = input.value.trim().toLowerCase();
+    let shown = 0;
+    for (const card of cards) {
+      const match = q === "" || card.dataset.search.includes(q);
+      card.hidden = !match;
+      if (match) shown++;
+    }
+    for (const section of document.querySelectorAll("[data-region]")) {
+      section.hidden = !section.querySelector("[data-location]:not([hidden])");
+    }
+    status.textContent = q === "" ? "" : shown + (shown === 1 ? " location matches." : " locations match.");
+  });
+
+  document.getElementById("finder-near").addEventListener("click", () => {
+    if (!navigator.geolocation) {
+      status.textContent = "Your browser cannot share a location.";
+      return;
+    }
+    status.textContent = "Finding the nearest locations...";
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const rad = (d) => (d * Math.PI) / 180;
+        const km = (lat, lng) => {
+          const dLat = rad(lat - position.coords.latitude);
+          const dLng = rad(lng - position.coords.longitude);
+          const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(position.coords.latitude)) * Math.cos(rad(lat)) * Math.sin(dLng / 2) ** 2;
+          return 6371 * 2 * Math.asin(Math.sqrt(h));
+        };
+        const sorted = cards
+          .map((card) => ({ card, d: km(Number(card.dataset.lat), Number(card.dataset.lng)) }))
+          .sort((a, b) => a.d - b.d);
+        // Move every card into one list, nearest first, and drop the region headings.
+        const list = document.querySelector("[data-region] ul");
+        for (const { card, d } of sorted) {
+          const value = unit === "mi" ? d * 0.621371 : d;
+          card.querySelector("[data-distance]").textContent = (value < 10 ? value.toFixed(1) : Math.round(value)) + " " + unit + " away";
+          list.appendChild(card);
+        }
+        const sections = [...document.querySelectorAll("[data-region]")];
+        sections[0].querySelector("h2").textContent = "Nearest first";
+        for (const section of sections.slice(1)) section.remove();
+        status.textContent = "Sorted by distance from you. Your position stayed in this browser.";
+      },
+      () => {
+        status.textContent = "Location was not shared. You can still filter by city or postal code.";
+      },
+    );
+  });
+</script>

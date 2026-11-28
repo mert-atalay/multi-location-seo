@@ -1,0 +1,104 @@
+/* One small stylesheet. Change the tokens below to match your brand. */
+:root {
+  --bg: #faf9f5;
+  --surface: #ffffff;
+  --ink: #1b1f1a;
+  --muted: #5c6257;
+  --line: #e2e0d6;
+  --accent: #1d5c43;
+  --accent-ink: #ffffff;
+  --accent-soft: #e6f0ea;
+  --notice: #fff4cf;
+  --notice-line: #e9d27a;
+  --radius: 10px;
+  --wrap: 68rem;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  line-height: 1.55;
+  -webkit-text-size-adjust: 100%;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); }
+img { max-width: 100%; height: auto; display: block; }
+a { color: var(--accent); text-underline-offset: 0.18em; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+.wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 1.25rem; }
+h1, h2, h3 { line-height: 1.2; letter-spacing: -0.01em; margin: 0; }
+h1 { font-size: clamp(1.9rem, 4.2vw, 2.9rem); font-weight: 680; text-wrap: balance; }
+h2 { font-size: 1.35rem; font-weight: 650; margin-top: 2.75rem; margin-bottom: 0.9rem; }
+h3 { font-size: 1.05rem; font-weight: 650; }
+p { margin: 0 0 1rem; max-width: 68ch; }
+.lead { font-size: 1.15rem; color: var(--muted); margin-top: 0.85rem; }
+.muted { color: var(--muted); }
+.small { font-size: 0.9rem; }
+
+/* Header and footer */
+.site-header { border-bottom: 1px solid var(--line); background: var(--surface); }
+.site-header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3.75rem; flex-wrap: wrap; }
+.brand { font-weight: 720; font-size: 1.1rem; color: var(--ink); text-decoration: none; letter-spacing: -0.01em; }
+.site-nav { display: flex; gap: 1.4rem; }
+.site-nav a { color: var(--ink); text-decoration: none; font-weight: 550; padding: 0.4rem 0; }
+.site-nav a:hover, .site-nav a[aria-current="page"] { color: var(--accent); }
+.site-footer { margin-top: 4.5rem; border-top: 1px solid var(--line); background: var(--surface); padding: 2rem 0 2.5rem; color: var(--muted); font-size: 0.95rem; }
+.site-footer ul { list-style: none; padding: 0; margin: 0.5rem 0 1.25rem; display: flex; flex-wrap: wrap; gap: 0.4rem 1.25rem; }
+
+main { padding: 1.5rem 0 0; }
+.crumbs { font-size: 0.9rem; color: var(--muted); margin-bottom: 1.4rem; }
+.crumbs ol { list-style: none; display: flex; flex-wrap: wrap; gap: 0.35rem; padding: 0; margin: 0; }
+.crumbs li + li::before { content: "/"; margin-right: 0.35rem; color: var(--line); }
+.crumbs a { color: var(--muted); }
+
+/* Buttons */
+.button { display: inline-block; background: var(--accent); color: var(--accent-ink); text-decoration: none; font-weight: 620; padding: 0.7rem 1.15rem; border-radius: 8px; border: 1px solid var(--accent); cursor: pointer; font: inherit; font-weight: 620; }
+.button:hover { filter: brightness(1.08); }
+.button.quiet { background: transparent; color: var(--accent); }
+.actions { display: flex; flex-wrap: wrap; gap: 0.7rem; margin-top: 1.4rem; }
+
+/* Cards and grids */
+.grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); padding: 0; margin: 0; list-style: none; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.2rem; display: flex; flex-direction: column; gap: 0.35rem; }
+.card h3 a { color: var(--ink); text-decoration: none; }
+.card h3 a:hover { color: var(--accent); text-decoration: underline; }
+.card p { margin: 0; }
+.card .meta { color: var(--muted); font-size: 0.92rem; }
+.tag { display: inline-block; font-size: 0.78rem; font-weight: 620; background: var(--accent-soft); color: var(--accent); border-radius: 999px; padding: 0.15rem 0.6rem; align-self: flex-start; }
+.tag.warn { background: var(--notice); color: #6b5300; }
+
+.hero { padding: 2.25rem 0 0.5rem; }
+.notice { background: var(--notice); border: 1px solid var(--notice-line); border-radius: var(--radius); padding: 0.8rem 1rem; margin-bottom: 1.5rem; }
+.notice p { margin: 0; }
+
+/* Location page */
+.split { display: grid; gap: 2.5rem; grid-template-columns: minmax(0, 1fr); margin-top: 1.75rem; }
+@media (min-width: 56rem) { .split { grid-template-columns: minmax(0, 1.6fr) minmax(18rem, 1fr); align-items: start; } }
+.split > div > h2:first-child { margin-top: 0; }
+.visit { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.3rem; }
+.visit h2 { margin-top: 0; font-size: 1.1rem; }
+.visit h3 { margin-top: 1.25rem; margin-bottom: 0.4rem; font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.visit address { font-style: normal; }
+.visit .phone { font-size: 1.15rem; font-weight: 650; text-decoration: none; }
+.hours { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+.hours th { text-align: left; font-weight: 500; padding: 0.22rem 0; }
+.hours td { text-align: right; padding: 0.22rem 0; font-variant-numeric: tabular-nums; }
+.hours .closed td { color: var(--muted); }
+
+.rows { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line); }
+.rows li { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; padding: 0.75rem 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.rows .what { flex: 1 1 16rem; }
+.rows .what span { display: block; color: var(--muted); font-size: 0.92rem; }
+.rows .price { color: var(--muted); white-space: nowrap; }
+
+.faq { border-top: 1px solid var(--line); }
+.faq details { border-bottom: 1px solid var(--line); padding: 0.85rem 0; }
+.faq summary { font-weight: 620; cursor: pointer; }
+.faq details p { margin: 0.6rem 0 0; }
+
+/* Finder */
+.finder-tools { display: flex; flex-wrap: wrap; gap: 0.7rem; margin: 1.5rem 0 0.5rem; }
+.finder-tools input { flex: 1 1 16rem; font: inherit; padding: 0.7rem 0.9rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.finder-status { min-height: 1.5rem; color: var(--muted); font-size: 0.92rem; }
+[hidden] { display: none !important; }

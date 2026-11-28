@@ -1,0 +1,54 @@
+---
+import FaqList from "../components/FaqList.astro";
+import { faqsFor, regionGroups, servicePages } from "../../engine/links";
+import type { PlannedPage } from "../../engine/types";
+import { brand, site } from "../lib/view";
+
+interface Props { page: PlannedPage }
+const { page } = Astro.props;
+const groups = regionGroups(site);
+const hubs = groups.filter((g) => g.page);
+const services = servicePages(site);
+const finder = site.pageById.get("finder")!;
+const servicesIndex = site.pageById.get("services");
+const total = groups.reduce((sum, g) => sum + g.locations.length, 0);
+---
+<section class="hero">
+  <h1>{page.h1}</h1>
+  <p class="lead">{brand.description}</p>
+  <div class="actions">
+    <a class="button" href={finder.path}>Find a location</a>
+    {servicesIndex && <a class="button quiet" href={servicesIndex.path}>See all services</a>}
+  </div>
+</section>
+
+{services.length > 0 && (
+  <section>
+    <h2>What we do</h2>
+    <ul class="grid">
+      {services.map(({ service, page: servicePage }) => (
+        <li class="card">
+          <h3><a href={servicePage.path}>{service.name}</a></h3>
+          <p class="meta">{service.summary}</p>
+        </li>
+      ))}
+    </ul>
+  </section>
+)}
+
+<section>
+  <h2>Where we are</h2>
+  {hubs.length > 0 && (
+    <ul class="grid">
+      {hubs.map((group) => (
+        <li class="card">
+          <h3><a href={group.page!.path}>{group.regionName}</a></h3>
+          <p class="meta">{group.locations.length} locations: {group.cities.map((c) => c.city).join(", ")}</p>
+        </li>
+      ))}
+    </ul>
+  )}
+  <p style="margin-top:1rem"><a href={finder.path}>All {total} locations, with addresses and hours</a></p>
+</section>
+
+<FaqList faqs={faqsFor(site, page)} />

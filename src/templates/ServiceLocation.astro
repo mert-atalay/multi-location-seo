@@ -1,0 +1,66 @@
+---
+// A service at one location. This page only exists when the pair has its own local note.
+import Visit from "../components/Visit.astro";
+import { formatDistance } from "../../engine/geo";
+import { displayName } from "../../engine/jsonld";
+import { nearbyLocations, servicesAt } from "../../engine/links";
+import { ids } from "../../engine/plan";
+import type { PlannedPage } from "../../engine/types";
+import { locationById, paragraphs, priceFrom, serviceById, site } from "../lib/view";
+
+interface Props { page: PlannedPage }
+const { page } = Astro.props;
+const location = locationById(page.locationId);
+const service = serviceById(page.serviceId);
+const offering = site.dataset.offerings.find((o) => o.locationId === location.id && o.serviceId === service.id)!;
+const servicePage = site.pageById.get(ids.service(service.id))!;
+const otherServices = servicesAt(site, location.id).filter((s) => s.service.id !== service.id);
+const sameNearby = nearbyLocations(site, location.id)
+  .map((near) => ({ near, target: site.pageById.get(ids.serviceLocation(near.location.id, service.id)) }))
+  .filter((entry) => entry.target !== undefined);
+const price = priceFrom(location, offering.priceFrom);
+---
+<h1>{page.h1}</h1>
+<p class="lead">{service.summary}</p>
+
+<div class="split">
+  <div>
+    {paragraphs(offering.localNote ?? "").map((text) => <p>{text}</p>)}
+    <ul class="rows" style="margin-top:1.5rem">
+      {price && <li><div class="what">Price</div><div class="price">{price}</div></li>}
+      {service.duration && <li><div class="what">How long it takes</div><div class="price">{service.duration}</div></li>}
+    </ul>
+    <p style="margin-top:1.25rem">
+      For what is included and who it is for, see <a href={servicePage.path}>{service.name.toLowerCase()} at {site.dataset.brand.name}</a>.
+    </p>
+
+    {otherServices.length > 0 && (
+      <section>
+        <h2>Also at {location.name}</h2>
+        <ul class="rows">
+          {otherServices.map(({ service: other, offering: otherOffering, page: target }) => (
+            <li>
+              <div class="what"><a href={target.path}>{other.name}</a><span>{other.summary}</span></div>
+              {priceFrom(location, otherOffering.priceFrom) && <div class="price">{priceFrom(location, otherOffering.priceFrom)}</div>}
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+
+    {sameNearby.length > 0 && (
+      <section>
+        <h2>{service.name} nearby</h2>
+        <ul class="rows">
+          {sameNearby.map(({ near, target }) => (
+            <li>
+              <div class="what"><a href={target!.path}>{service.name} at {displayName(site, near.location)}</a><span>{near.location.street}, {near.location.city}</span></div>
+              <div class="price">{formatDistance(near.km, site.config.links.distanceUnit)} away</div>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+  </div>
+  <Visit location={location} heading={`At ${displayName(site, location)}`} />
+</div>

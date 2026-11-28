@@ -1,0 +1,66 @@
+---
+import FaqList from "../components/FaqList.astro";
+import LocationCard from "../components/LocationCard.astro";
+import Visit from "../components/Visit.astro";
+import { formatDistance } from "../../engine/geo";
+import { activeAnnouncement, faqsFor, nearbyLocations, servicesAt } from "../../engine/links";
+import type { PlannedPage } from "../../engine/types";
+import { brand, locationById, paragraphs, priceFrom, site } from "../lib/view";
+
+interface Props { page: PlannedPage }
+const { page } = Astro.props;
+const location = locationById(page.locationId);
+const announcement = activeAnnouncement(location, site.today);
+const services = servicesAt(site, location.id);
+const nearby = nearbyLocations(site, location.id);
+---
+{announcement && <div class="notice" role="note"><p>{announcement}</p></div>}
+
+<h1>{page.h1}</h1>
+<p class="lead">
+  {brand.category.charAt(0).toUpperCase() + brand.category.slice(1)} in {location.neighbourhood ? `${location.neighbourhood}, ` : ""}{location.city}
+</p>
+
+<div class="split">
+  <div>
+    {location.photo && <img src={location.photo} alt={location.photoAlt ?? ""} loading="eager" style="border-radius:10px;margin-bottom:1.5rem" />}
+    {paragraphs(location.localIntro).map((text) => <p>{text}</p>)}
+
+    {services.length > 0 && (
+      <section>
+        <h2>Services at {location.name}</h2>
+        <ul class="rows">
+          {services.map(({ service, offering, page: target, hasOwnPage }) => (
+            <li>
+              <div class="what">
+                <a href={target.path}>{hasOwnPage ? `${service.name} at ${location.name}` : service.name}</a>
+                <span>{service.summary}</span>
+              </div>
+              {priceFrom(location, offering.priceFrom) && <div class="price">{priceFrom(location, offering.priceFrom)}</div>}
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+
+    {(location.directions || location.parking) && (
+      <section>
+        <h2>Getting here</h2>
+        {location.directions && <p>{location.directions}</p>}
+        {location.parking && <p>{location.parking}</p>}
+      </section>
+    )}
+
+    <FaqList faqs={faqsFor(site, page)} heading={`Questions about ${location.name}`} />
+  </div>
+  <Visit location={location} />
+</div>
+
+{nearby.length > 0 && (
+  <section>
+    <h2>Other locations nearby</h2>
+    <ul class="grid">
+      {nearby.map((near) => <LocationCard location={near.location} page={near.page} note={`${formatDistance(near.km, site.config.links.distanceUnit)} away`} />)}
+    </ul>
+  </section>
+)}

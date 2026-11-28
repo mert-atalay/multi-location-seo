@@ -1,0 +1,21 @@
+---
+import { locationsOffering, servicePages } from "../../engine/links";
+import type { PlannedPage } from "../../engine/types";
+import { brand, site } from "../lib/view";
+
+interface Props { page: PlannedPage }
+const { page } = Astro.props;
+const services = servicePages(site);
+---
+<h1>{page.h1}</h1>
+<p class="lead">The services {brand.name} offers. Not every location offers every one; each page lists where to find it.</p>
+
+<ul class="grid" style="margin-top:1.75rem">
+  {services.map(({ service, page: servicePage }) => (
+    <li class="card">
+      <h3><a href={servicePage.path}>{service.name}</a></h3>
+      <p class="meta">{service.summary}</p>
+      <p class="meta">{locationsOffering(site, service.id).length} locations{service.duration && <> · {service.duration}</>}</p>
+    </li>
+  ))}
+</ul>

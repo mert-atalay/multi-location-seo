@@ -1,0 +1,51 @@
+---
+import FaqList from "../components/FaqList.astro";
+import { displayName } from "../../engine/jsonld";
+import { faqsFor, locationsOffering, servicePages } from "../../engine/links";
+import type { PlannedPage } from "../../engine/types";
+import { paragraphs, priceFrom, serviceById, site } from "../lib/view";
+
+interface Props { page: PlannedPage }
+const { page } = Astro.props;
+const service = serviceById(page.serviceId);
+const where = locationsOffering(site, service.id);
+const others = servicePages(site).filter((s) => s.service.id !== service.id);
+---
+<h1>{page.h1}</h1>
+<p class="lead">{service.summary}</p>
+
+<div style="margin-top:1.5rem">
+  {paragraphs(service.description).map((text) => <p>{text}</p>)}
+  {service.duration && <p><strong>How long it takes:</strong> {service.duration}</p>}
+</div>
+
+<section>
+  <h2>Where to get it</h2>
+  <ul class="rows">
+    {where.map(({ location, offering, page: target, hasOwnPage }) => (
+      <li>
+        <div class="what">
+          <a href={target.path}>{hasOwnPage ? `${service.name} at ${displayName(site, location)}` : displayName(site, location)}</a>
+          <span>{location.street}, {location.city}, {location.region}</span>
+        </div>
+        {priceFrom(location, offering.priceFrom) && <div class="price">{priceFrom(location, offering.priceFrom)}</div>}
+      </li>
+    ))}
+  </ul>
+</section>
+
+<FaqList faqs={faqsFor(site, page)} heading={`Questions about ${service.name.toLowerCase()}`} />
+
+{others.length > 0 && (
+  <section>
+    <h2>Other services</h2>
+    <ul class="grid">
+      {others.map(({ service: other, page: otherPage }) => (
+        <li class="card">
+          <h3><a href={otherPage.path}>{other.name}</a></h3>
+          <p class="meta">{other.summary}</p>
+        </li>
+      ))}
+    </ul>
+  </section>
+)}

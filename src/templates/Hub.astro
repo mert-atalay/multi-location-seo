@@ -1,0 +1,33 @@
+---
+// Region and city hubs: a list of real locations, nothing else.
+import LocationCard from "../components/LocationCard.astro";
+import { regionGroups } from "../../engine/links";
+import { listPhrase } from "../../engine/text";
+import type { PlannedPage } from "../../engine/types";
+import { brand, site } from "../lib/view";
+
+interface Props { page: PlannedPage }
+const { page } = Astro.props;
+const group = regionGroups(site).find((g) => g.region === page.region)!;
+const city = page.family === "city" ? group.cities.find((c) => c.city === page.city)! : undefined;
+const locations = city ? city.locations : group.locations;
+const cityHubs = city ? [] : group.cities.filter((c) => c.page);
+const place = city ? city.city : group.regionName;
+---
+<h1>{page.h1}</h1>
+<p class="lead">
+  {brand.name} has {locations.length} locations in {place}{!city && group.cities.length > 1 && <>, in {listPhrase(group.cities.map((c) => c.city))}</>}.
+</p>
+
+{cityHubs.length > 0 && (
+  <p>
+    By city:{" "}
+    {cityHubs.map((c, index) => (
+      <>{index > 0 && ", "}<a href={c.page!.path}>{c.city} ({c.locations.length})</a></>
+    ))}
+  </p>
+)}
+
+<ul class="grid" style="margin-top:1.5rem">
+  {locations.map(({ location, page: locationPage }) => <LocationCard location={location} page={locationPage} />)}
+</ul>
