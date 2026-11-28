@@ -23,6 +23,9 @@ export const paths = {
   service: (s: Pick<Service, "slug">) => `/services/${s.slug}/`,
 };
 
+/** Region codes repeat across countries (WA is Washington and Western Australia), so regions are keyed with the country. */
+export const regionKey = (l: Pick<Location, "country" | "region">) => `${l.country}-${l.region}`;
+
 export const ids = {
   location: (locationId: string) => `location:${locationId}`,
   serviceLocation: (locationId: string, serviceId: string) => `service-location:${locationId}:${serviceId}`,
@@ -101,9 +104,10 @@ export function buildPlan(dataset: Dataset, config: Config, today: string): Plan
 
   // ---- region and city hubs ----------------------------------------------
   const regions = new Map<string, Location[]>();
-  for (const location of live) regions.set(location.region, [...(regions.get(location.region) ?? []), location]);
-  for (const [region, inRegion] of regions) {
+  for (const location of live) regions.set(regionKey(location), [...(regions.get(regionKey(location)) ?? []), location]);
+  for (const [key, inRegion] of regions) {
     const regionName = inRegion[0]!.regionName;
+    const region = inRegion[0]!.region;
     const cities = new Map<string, Location[]>();
     for (const location of inRegion) cities.set(location.city, [...(cities.get(location.city) ?? []), location]);
 
@@ -111,7 +115,7 @@ export function buildPlan(dataset: Dataset, config: Config, today: string): Plan
       skipped.push({ family: "region", key: regionName, reason: `Only ${inRegion.length} location; a hub would repeat that location's page.` });
     } else {
       add(
-        { id: ids.region(region), family: "region", path: paths.region(regionName), lastmod: maxDate(inRegion.map((l) => l.verifiedOn), today), region },
+        { id: ids.region(key), family: "region", path: paths.region(regionName), lastmod: maxDate(inRegion.map((l) => l.verifiedOn), today), region: key },
         config.templates.region,
         { region, regionName, locationCount: inRegion.length, cityList: listPhrase([...cities.keys()].sort()) },
       );
@@ -133,7 +137,7 @@ export function buildPlan(dataset: Dataset, config: Config, today: string): Plan
         continue;
       }
       add(
-        { id: ids.city(region, city), family: "city", path: paths.city(regionName, city), lastmod: maxDate(inCity.map((l) => l.verifiedOn), today), region, city },
+        { id: ids.city(key, city), family: "city", path: paths.city(regionName, city), lastmod: maxDate(inCity.map((l) => l.verifiedOn), today), region: key, city },
         config.templates.city,
         { region, regionName, city, locationCount: inCity.length, locationList: listPhrase(inCity.map((l) => l.name)) },
       );
@@ -162,6 +166,15 @@ export function buildPlan(dataset: Dataset, config: Config, today: string): Plan
     if (location.status === "coming-soon" && q.comingSoon === "noindex") {
       page.index = false;
       page.holdReasons.push(`not open yet (opens ${location.opensOn})`);
+    }
+    if (location.status === "coming-soon" && location.opensOn && location.opensOn < today) {
+      findings.push({
+        code: "content/opening-date-passed",
+        severity: "warning",
+        where,
+        message: `The opening date ${location.opensOn} has passed but the status is still "coming-soon".`,
+        fix: 'If the location has opened, set status to "open" and fill in its hours. If not, correct opens_on.',
+      });
     }
     const introWords = wordCount(location.localIntro);
     if (introWords < q.minLocalIntroWords) {

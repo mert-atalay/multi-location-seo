@@ -4,7 +4,8 @@
 //   Mo-Fr 09:00-18:00; Sa 10:00-17:00; Su closed
 //   Mo,We,Fr 08:00-12:00; Mo,We,Fr 13:00-17:00      (two intervals on the same day)
 
-import type { HoursInterval, Weekday } from "./types";
+import { isIsoDate } from "./text";
+import type { HoursInterval, SpecialDay, Weekday } from "./types";
 
 export const WEEK: Weekday[] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
@@ -18,7 +19,14 @@ export const DAY_NAME: Record<Weekday, string> = {
   Su: "Sunday",
 };
 
-const TIME = /^([01]\d|2[0-4]):([0-5]\d)$/;
+// 00:00 to 23:59, plus 24:00, which is only valid as a closing time.
+const TIME = /^(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$/;
+const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+
+/** A range that ends at or before it starts runs past midnight, as in 22:00-02:00. */
+export function isOvernight(interval: { opens: string; closes: string }): boolean {
+  return minutes(interval.closes) <= minutes(interval.opens);
+}
 
 function expandDays(spec: string): Weekday[] {
   const days: Weekday[] = [];
@@ -40,6 +48,7 @@ function expandDays(spec: string): Weekday[] {
 /** Parse the hours text. Throws an Error with a readable message when the text is malformed. */
 export function parseHours(text: string): HoursInterval[] {
   const intervals: HoursInterval[] = [];
+  const closedDays = new Set<Weekday>();
   for (const raw of text.split(";")) {
     const segment = raw.trim();
     if (segment === "") continue;
@@ -47,23 +56,32 @@ export function parseHours(text: string): HoursInterval[] {
     if (!match) throw new Error(`cannot read "${segment}" (expected "Mo-Fr 09:00-18:00")`);
     const days = expandDays(match[1]!);
     const range = match[2]!.trim().toLowerCase();
-    if (range === "closed") continue;
-    const [opens, closes, ...rest] = range.split("-").map((t) => t.trim());
-    if (rest.length > 0 || !opens || !closes || !TIME.test(opens) || !TIME.test(closes)) {
+    if (range === "closed") {
+      for (const day of days) closedDays.add(day);
+      continue;
+    }
+    const [opens, rawCloses, ...rest] = range.split("-").map((t) => t.trim());
+    if (rest.length > 0 || !opens || !rawCloses || !TIME.test(opens) || !TIME.test(rawCloses) || opens === "24:00") {
       throw new Error(`cannot read times "${match[2]}" (expected "09:00-18:00" or "closed")`);
     }
+    // Midnight as a closing time is written 24:00, so "18:00-00:00" does not look like an overnight range.
+    const closes = rawCloses === "00:00" ? "24:00" : rawCloses;
     if (opens === closes) throw new Error(`opening and closing time are the same in "${segment}"`);
     for (const day of days) intervals.push({ day, opens, closes });
   }
-  const seen = new Set<string>();
   for (const interval of intervals) {
-    const key = `${interval.day} ${interval.opens}`;
-    if (seen.has(key)) throw new Error(`${DAY_NAME[interval.day]} has two intervals starting at ${interval.opens}`);
-    seen.add(key);
+    if (closedDays.has(interval.day)) throw new Error(`${DAY_NAME[interval.day]} is given both as closed and with opening times`);
   }
-  return intervals.sort(
-    (a, b) => WEEK.indexOf(a.day) - WEEK.indexOf(b.day) || a.opens.localeCompare(b.opens),
-  );
+  intervals.sort((a, b) => WEEK.indexOf(a.day) - WEEK.indexOf(b.day) || a.opens.localeCompare(b.opens));
+  for (let i = 1; i < intervals.length; i++) {
+    const before = intervals[i - 1]!;
+    const current = intervals[i]!;
+    if (before.day !== current.day) continue;
+    if (before.opens === current.opens) throw new Error(`${DAY_NAME[current.day]} has two intervals starting at ${current.opens}`);
+    const beforeEnd = isOvernight(before) ? 24 * 60 : minutes(before.closes);
+    if (minutes(current.opens) < beforeEnd) throw new Error(`${DAY_NAME[current.day]} has overlapping intervals (${before.opens}-${before.closes} and ${current.opens}-${current.closes})`);
+  }
+  return intervals;
 }
 
 export function formatTime(time: string, format: "12h" | "24h"): string {
@@ -137,4 +155,61 @@ export function hoursSchema(hours: HoursInterval[]): object[] {
       closes,
     };
   });
+}
+
+/**
+ * Parse special hours: one entry per date, separated by semicolons.
+ *
+ *   2026-12-24 09:00-15:00; 2026-12-25 closed; 2027-01-01 closed
+ */
+export function parseSpecialHours(text: string): SpecialDay[] {
+  const days: SpecialDay[] = [];
+  for (const raw of text.split(";")) {
+    const segment = raw.trim();
+    if (segment === "") continue;
+    const match = /^(\S+)\s+(.+)$/.exec(segment);
+    if (!match || !isIsoDate(match[1]!)) {
+      throw new Error(`cannot read "${segment}" (expected "2026-12-25 closed" or "2026-12-24 09:00-15:00")`);
+    }
+    const date = match[1]!;
+    const range = match[2]!.trim().toLowerCase();
+    if (days.some((d) => d.date === date)) throw new Error(`${date} is listed twice`);
+    if (range === "closed") {
+      days.push({ date, closed: true });
+      continue;
+    }
+    const [opens, rawCloses, ...rest] = range.split("-").map((t) => t.trim());
+    const closes = rawCloses === "00:00" ? "24:00" : rawCloses;
+    if (rest.length > 0 || !opens || !closes || !TIME.test(opens) || !TIME.test(closes) || opens === "24:00" || opens === closes) {
+      throw new Error(`cannot read times "${match[2]}" for ${date} (expected "09:00-15:00" or "closed")`);
+    }
+    days.push({ date, closed: false, opens, closes });
+  }
+  return days.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** How many upcoming special days a page shows. The structured data states the same ones. */
+export const SHOWN_SPECIAL_DAYS = 12;
+
+/** Special days that have not passed yet, soonest first, optionally only the first few. */
+export function upcomingSpecialHours(days: SpecialDay[], today: string, limit = Infinity): SpecialDay[] {
+  return days.filter((d) => d.date >= today).slice(0, limit);
+}
+
+export function specialDayText(day: SpecialDay, format: "12h" | "24h"): string {
+  return day.closed ? "Closed" : `${formatTime(day.opens!, format)} to ${formatTime(day.closes!, format)}`;
+}
+
+/**
+ * schema.org specialOpeningHoursSpecification. A closed day is written with opens and
+ * closes both at 00:00, which is the form Google documents for "closed all day".
+ */
+export function specialHoursSchema(days: SpecialDay[]): object[] {
+  return days.map((day) => ({
+    "@type": "OpeningHoursSpecification",
+    validFrom: day.date,
+    validThrough: day.date,
+    opens: day.closed ? "00:00" : day.opens,
+    closes: day.closed ? "00:00" : day.closes,
+  }));
 }

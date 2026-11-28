@@ -1,7 +1,7 @@
 // schema.org JSON-LD for every page family, written from the same records the visible
 // page is rendered from. Nothing is put in the markup that the visitor cannot also read.
 
-import { hoursSchema } from "./hours";
+import { SHOWN_SPECIAL_DAYS, hoursSchema, specialHoursSchema, upcomingSpecialHours } from "./hours";
 import {
   breadcrumbs,
   faqsFor,
@@ -111,6 +111,9 @@ function localBusiness(ctx: LinkContext, page: PlannedPage, location: Location):
     hasMap: mapUrl(ctx, location),
     // Hours are only stated for a location that is open to the public right now.
     ...(location.status === "open" && location.hours.length > 0 ? { openingHoursSpecification: hoursSchema(location.hours) } : {}),
+    ...(location.status === "open" && upcomingSpecialHours(location.specialHours, ctx.today).length > 0
+      ? { specialOpeningHoursSpecification: specialHoursSchema(upcomingSpecialHours(location.specialHours, ctx.today, SHOWN_SPECIAL_DAYS)) }
+      : {}),
     parentOrganization: { "@id": orgId(ctx) },
     ...(offers.length > 0 ? { makesOffer: offers } : {}),
   };

@@ -3,7 +3,7 @@
 
 import type { Config } from "./config";
 import { haversineKm } from "./geo";
-import { ids, liveLocations } from "./plan";
+import { ids, liveLocations, regionKey } from "./plan";
 import type { Dataset, Faq, LinkEdge, Location, Offering, PageLinkStats, PlannedPage, Service, Finding } from "./types";
 
 /** What the link functions need to know about the site. */
@@ -49,6 +49,7 @@ export interface CityGroup {
 }
 
 export interface RegionGroup {
+  /** Region key, as "CA-BC". */
   region: string;
   regionName: string;
   page?: PlannedPage;
@@ -64,16 +65,17 @@ export function regionGroups(ctx: LinkContext): RegionGroup[] {
   for (const location of liveLocations(ctx.dataset)) {
     const page = locationPage(ctx, location.id);
     if (!page) continue;
-    let group = groups.get(location.region);
+    const key = regionKey(location);
+    let group = groups.get(key);
     if (!group) {
-      const hub = ctx.pageById.get(ids.region(location.region));
-      group = { region: location.region, regionName: location.regionName, cities: [], locations: [], ...(hub ? { page: hub } : {}) };
-      groups.set(location.region, group);
+      const hub = ctx.pageById.get(ids.region(key));
+      group = { region: key, regionName: location.regionName, cities: [], locations: [], ...(hub ? { page: hub } : {}) };
+      groups.set(key, group);
     }
     group.locations.push({ location, page });
     let city = group.cities.find((c) => c.city === location.city);
     if (!city) {
-      const hub = ctx.pageById.get(ids.city(location.region, location.city));
+      const hub = ctx.pageById.get(ids.city(key, location.city));
       city = { city: location.city, locations: [], ...(hub ? { page: hub } : {}) };
       group.cities.push(city);
     }
@@ -141,7 +143,7 @@ export function breadcrumbs(ctx: LinkContext, page: PlannedPage): Crumb[] {
   const hubCrumbs = (region: string | undefined, city: string | undefined) => {
     const regionHub = region ? ctx.pageById.get(ids.region(region)) : undefined;
     const cityHub = region && city ? ctx.pageById.get(ids.city(region, city)) : undefined;
-    const regionName = ctx.dataset.locations.find((l) => l.region === region)?.regionName ?? region ?? "";
+    const regionName = ctx.dataset.locations.find((l) => regionKey(l) === region)?.regionName ?? region ?? "";
     if (regionHub) trail.push({ name: regionName, path: regionHub.path });
     if (cityHub) trail.push({ name: city!, path: cityHub.path });
   };
@@ -160,7 +162,7 @@ export function breadcrumbs(ctx: LinkContext, page: PlannedPage): Crumb[] {
       break;
     case "location":
       trail.push({ name: "Locations", path: finder.path });
-      hubCrumbs(location?.region, location?.city);
+      hubCrumbs(location ? regionKey(location) : undefined, location?.city);
       break;
     case "service": {
       const index = ctx.pageById.get("services");

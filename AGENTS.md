@@ -7,7 +7,7 @@ This repository builds a website for a business with many physical locations fro
 1. **Facts come from the data folder, and from people.** Never invent or guess an address, phone number, opening time, price, coordinate or local detail. If a fact is missing, ask the user.
 2. **Do not weaken a check to make it pass.** Fix the data or the template. Changing a threshold or a policy is the user's decision.
 3. **`verified_on` and `review_by` are statements about the real world.** Change them only when the user says the facts were confirmed.
-4. **Reading is free, writing is asked for.** `gbp apply --yes`, `indexnow` and any deploy change things outside this repository. Run them only when the user asks in the current conversation.
+4. **Reading is free, writing and spending are asked for.** `gbp apply --yes`, `indexnow` and any deploy change things outside this repository. `grid` and `listings` cost money per request. Run them only when the user asks in the current conversation, and say how many requests a grid run will make first (`--dry-run`).
 5. **Secrets stay in `.env`.** Never print it, commit it, or ask the user to paste a key into the chat.
 6. **Generated folders are not edited:** `dist/`, `reports/`, `.astro/`.
 
@@ -17,12 +17,13 @@ This repository builds a website for a business with many physical locations fro
 | --- | --- |
 | `data/` | The user's own data. Present only after `npm run mlseo init`. |
 | `examples/northbound/` | The bundled demo, used when `data/` does not exist. Invented business. |
-| `mlseo.config.ts` | Site address, thresholds, policies, title templates |
-| `engine/` | Loading, checks, page plan, links, structured data, audit, service adapters. No framework. |
+| `mlseo.config.ts` | Site address, time zone, thresholds, policies, grid and listing settings, title templates |
+| `engine/` | Loading, checks, page plan, links, structured data, audit, rank grid, live-site audit, MCP server, service adapters. No framework. |
 | `src/` | Astro templates and components that render the plan |
 | `cli/mlseo.ts` | The command-line tool |
+| `cli/mcp.ts` | Starts the read-only MCP server (`npm run mcp`) |
 | `test/` | Tests. `npm test` runs them without network access. |
-| `docs/` | `data.md`, `how-it-works.md`, `templates.md`, `adapters.md`, `deploy.md` |
+| `docs/` | `data.md`, `how-it-works.md`, `local-seo.md`, `existing-site.md`, `templates.md`, `adapters.md`, `deploy.md` |
 
 `npm run mlseo where` prints the data folder in use.
 
@@ -49,6 +50,8 @@ Step-by-step instructions for the routine jobs are in `.claude/skills/`. Read th
 | A page is held as thin or as a copy; new local text is needed | `mlseo-write-local-content` |
 | The check or the audit reports findings | `mlseo-fix-findings` |
 | Website and Google Business Profile should agree | `mlseo-sync-listings` |
+| Reading the local rank grid and deciding what to do | `mlseo-local-rank-review` |
+| Pages on an existing website should match the data | `mlseo-update-existing-site` |
 | Publishing | `mlseo-release` |
 
 ## Changing the engine

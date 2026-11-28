@@ -31,7 +31,7 @@ const squash = (value: string) => value.replace(/\s+/g, " ").trim();
 const lower = (value: string) => squash(value).toLowerCase();
 
 /** Collect every node of the JSON-LD on a page, flattening @graph and nested objects. */
-function schemaNodes(value: unknown, out: Record<string, unknown>[] = []): Record<string, unknown>[] {
+export function schemaNodes(value: unknown, out: Record<string, unknown>[] = []): Record<string, unknown>[] {
   if (Array.isArray(value)) for (const item of value) schemaNodes(item, out);
   else if (value && typeof value === "object") {
     const node = value as Record<string, unknown>;

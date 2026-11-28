@@ -11,7 +11,7 @@ export function priceFrom(location: Location, amount: number | undefined): strin
   if (amount === undefined) return undefined;
   const currency = currencyFor(site, location);
   if (!currency) return `From ${amount}`;
-  const formatted = new Intl.NumberFormat(site.config.site.locale, { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
+  const formatted = new Intl.NumberFormat(site.config.site.locale, { style: "currency", currency, minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 }).format(amount);
   return `From ${formatted}`;
 }
 

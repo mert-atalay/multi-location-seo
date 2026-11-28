@@ -25,6 +25,15 @@ export interface HoursInterval {
   closes: string;
 }
 
+/** Hours for one calendar date that differ from the normal week, such as a public holiday. */
+export interface SpecialDay {
+  /** ISO date. */
+  date: string;
+  closed: boolean;
+  opens?: string;
+  closes?: string;
+}
+
 export interface Brand {
   name: string;
   legalName?: string;
@@ -68,6 +77,8 @@ export interface Location {
   phone: string;
   email?: string;
   hours: HoursInterval[];
+  /** Holiday and other one-off hours. Past dates are ignored. */
+  specialHours: SpecialDay[];
   neighbourhood?: string;
   /** The paragraph only this location could have. The engine checks that it is unique. */
   localIntro: string;
@@ -159,7 +170,7 @@ export interface PlannedPage {
   lastmod: string;
   locationId?: string;
   serviceId?: string;
-  /** Region code and city name for hub pages. */
+  /** Region key (country and region code, as "CA-BC") and city name for hub pages. */
   region?: string;
   city?: string;
 }

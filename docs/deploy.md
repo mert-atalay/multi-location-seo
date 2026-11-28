@@ -10,6 +10,9 @@ The build output is a folder of static files in `dist/`. Any static host works.
 | Output folder | `dist` |
 | Node version | 22 or newer |
 | Environment | `SITE_URL` (your public origin, no trailing slash), and `INDEXNOW_KEY` if you use IndexNow |
+| Time zone | Set `site.timeZone` in `mlseo.config.ts`. Build services usually run in UTC. |
+
+Values can also be kept in a `.env` file next to `package.json`; real environment variables take precedence over it.
 
 Use `npm run build`, not `astro build`. Both refuse to build when the data has errors, but only `npm run build` also audits the result and fails the deploy when the built pages disagree with the plan.
 

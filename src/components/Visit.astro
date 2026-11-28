@@ -1,7 +1,7 @@
 ---
 // The facts a visitor needs: address, phone, hours, directions. The structured data on
 // the page is written from the same record, so it always says what this box says.
-import { weekTable } from "../../engine/hours";
+import { SHOWN_SPECIAL_DAYS, specialDayText, upcomingSpecialHours, weekTable } from "../../engine/hours";
 import { displayName, mapUrl } from "../../engine/jsonld";
 import { displayPhone } from "../../engine/load";
 import { formatDate } from "../../engine/text";
@@ -16,6 +16,9 @@ const { location, heading = "Visit" } = Astro.props;
 const table = weekTable(location.hours, site.config.site.hourFormat);
 const bookingUrl = location.bookingUrl ?? brand.bookingUrl;
 const locale = site.config.site.locale;
+const special = upcomingSpecialHours(location.specialHours, site.today, SHOWN_SPECIAL_DAYS);
+const shortDate = (iso: string) =>
+  new Intl.DateTimeFormat(locale, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${iso}T00:00:00Z`));
 ---
 <aside class="visit" aria-label={`${displayName(site, location)} details`}>
   <h2>{heading}</h2>
@@ -43,6 +46,21 @@ const locale = site.config.site.locale;
           ))}
         </tbody>
       </table>
+      {special.length > 0 && (
+        <>
+          <h3>Holiday hours</h3>
+          <table class="hours">
+            <tbody>
+              {special.map((day) => (
+                <tr class={day.closed ? "closed" : undefined}>
+                  <th scope="row">{shortDate(day.date)}</th>
+                  <td>{specialDayText(day, site.config.site.hourFormat)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
     </>
   )}
   {location.status === "coming-soon" && <p class="tag warn">Opens {formatDate(location.opensOn!, locale)}</p>}

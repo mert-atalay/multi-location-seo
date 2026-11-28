@@ -1,28 +1,54 @@
 # multi-location-seo
 
-Programmatic SEO for businesses with real locations. You keep one checked set of facts about your locations and services. The kit turns it into location pages, service pages, hubs, schema.org markup, internal links, a sitemap and Google Business Profile updates, and it refuses to publish pages that have nothing of their own to say.
+Local and programmatic SEO for businesses with real locations: franchises, clinics, shops, schools, branches.
 
-It is a template repository: download it, replace the sample data with your own, add API keys for the services you want, and build.
+You keep one checked set of facts about your locations. The kit turns it into location pages, structured data and Google Business Profile updates, measures how each location ranks in the area around it, and refuses to publish pages that have nothing of their own to say.
+
+It is a template repository: download it, replace the sample data with your own, add keys for the services you want, and run it.
 
 ![A generated location page: breadcrumbs, a dated notice, the local description, services with prices, and a box with address, phone and opening hours](docs/location-page.png)
 
-*A page from the bundled demo. Northbound Cycle, its addresses and its phone numbers are invented.*
+*A page from the bundled example. Northbound Cycle, its addresses and its phone numbers are invented.*
 
-## Why another programmatic SEO tool
+## Who this is for
 
-Most programmatic SEO generators multiply a list of cities by a list of keywords. That produces thousands of pages that differ by one word, which is what Google's spam policy on scaled content describes.
+Most programmatic SEO tools were made for websites with no front door. They multiply a list of keywords by a list of cities and publish a page for each pair, whether or not the business is there. Google's spam policy on scaled content describes exactly that.
 
-A business with 5, 50 or 500 real locations has a different problem. The pages are legitimate, but the facts drift: the website says one closing time, the Google listing says another, the schema markup a third. Half the "service in city" pages are the same paragraph with the name swapped. Nobody knows which pages are indexed.
+A business with 5, 50 or 500 physical locations is found in a different way, and has different problems:
 
-This kit is built around that problem:
+- **People find it on a map.** The Google Business Profile listing and the results around each address matter as much as the web page.
+- **Its facts drift.** The website says one closing time, the listing says another, the structured data a third, and nobody updated any of them for the holiday.
+- **Its own locations compete.** In a city with three branches, one can sit above another for the same search.
+- **Its pages copy each other.** Half the "service in city" pages are one paragraph with the name swapped.
+- **Nobody knows what is indexed**, or which listings have gone stale.
 
-- **One source of facts.** Address, phone and hours are written once. The visible page, the schema.org markup and the Google Business Profile listing are all produced from that one row.
-- **A page must earn its URL.** A service-at-location page is built only when that pair has its own local note. A city hub is built only when it lists at least two locations. Everything skipped is listed with the reason.
-- **Held, not hidden.** A page that is thin, copied, overdue for review or not open yet is still built for visitors, but it is marked `noindex` and left out of the sitemap until the reason is fixed.
-- **Facts have a review date.** Every location row says when its facts were last confirmed and when they must be confirmed again.
-- **The build checks itself.** After the build, every page's HTML is compared with the plan: headings, canonicals, robots tags, structured data, internal links and the sitemap.
+This kit is built around those problems. It has no feature for inventing pages about places where you have no location.
 
-## Try the demo
+## What it does
+
+| Area | What you get |
+| --- | --- |
+| **One source of facts** | Address, phone, hours and holiday hours are written once per location. The page, the structured data and the Google listing are all produced from that row. Every row carries the date its facts were confirmed and the date they are due again. |
+| **Pages that earn their URL** | Location pages, service pages, region and city hubs and a location finder. A page for a service at one location is built only when that location has its own note about it. Everything skipped is listed with the reason. |
+| **Held, not hidden** | A page that is thin, copied, overdue for review or not open yet is still built for visitors, but marked `noindex` and left out of the sitemap until it is fixed. |
+| **Structured data** | `LocalBusiness` (or the subtype you choose) with address, coordinates, hours, holiday hours and services, plus breadcrumbs, FAQs and hub lists. It is audited against the visible page. |
+| **Google Business Profile** | Import your listings as a starting dataset. See where each listing differs from the data. Push phone, website link, hours and holiday hours when you say so. |
+| **Local rank grid** | Run the same search from a grid of points around each location and see where it ranks, who holds first place where it does not, and where a sister location is ahead of it. |
+| **Listing health** | Status, primary category, rating and review count for every listing, with the outliers pointed out. |
+| **Index monitoring** | Which pages Google has indexed, which dropped out, and where Google chose a different canonical. |
+| **A build that checks itself** | After the build, every page's HTML is compared with the plan: headings, canonicals, robots tags, structured data, links and the sitemap. |
+
+![A five by five grid of search positions around one location, coloured by rank, with cells outlined where a sister location ranks higher](docs/grid.png)
+
+*The rank grid report, here with synthetic example data. The purple outline marks points where one of the chain's other locations ranks above this one.*
+
+## Two ways to use it
+
+**1. Let it build the site.** The kit produces a complete static site with Astro. This is the path the example uses.
+
+**2. Keep the website you have.** If your location pages already live in WordPress or another system and are staying there, keep only the facts here. `npm run mlseo live` compares your live pages and their structured data with the data and lists every disagreement. The Business Profile sync, the rank grid, listing health and index monitoring all work the same. See [docs/existing-site.md](docs/existing-site.md).
+
+## Try the example
 
 You need Node 22 or newer.
 
@@ -34,7 +60,15 @@ npm run build
 npm run preview
 ```
 
-`npm run build` checks the sample data, builds 40 pages for an invented bike shop chain with 14 locations, and audits the result. No account or key is needed. The two reports it writes are committed here so you can read them first: [the pre-build check](docs/example-check.md) and [the build audit](docs/example-audit.md).
+`npm run build` checks the sample data, builds 40 pages for an invented bike shop chain with 14 locations, and audits the result. No account or key is needed.
+
+```sh
+npm run grid -- --demo
+```
+
+writes `reports/grid.html`, the rank grid report, from made-up ranks so you can see it before adding a key.
+
+The reports are committed here so you can read them first: [pre-build check](docs/example-check.md), [build audit](docs/example-audit.md), [rank grid](docs/example-grid.md).
 
 ## Use it for your business
 
@@ -44,12 +78,12 @@ npm run preview
    npm run mlseo init
    ```
 
-   This creates `data/` with a `brand.json` and empty CSV files. From then on the kit reads `data/` and ignores the demo.
+   This creates `data/` with a `brand.json` and empty CSV files. From then on the kit reads `data/` and ignores the example.
 
 2. **Fill in your locations.** Three ways, pick one:
    - Edit `data/locations.csv` in any spreadsheet program. Every column is explained in [docs/data.md](docs/data.md).
    - Keep the data in a Google Sheet, publish the tab as CSV, put the link under `sources` in `mlseo.config.ts`, and run `npm run mlseo pull`.
-   - If your locations are already on Google Business Profile, run `npm run mlseo gbp import`. It writes the names, addresses, phone numbers, hours and place ids to a starter file. You add the local text.
+   - If your locations are on Google Business Profile, run `npm run mlseo gbp import`. It writes names, addresses, phone numbers, hours, holiday hours and place ids to a starter file. You add the local text.
 
 3. **Check, then build.**
 
@@ -60,7 +94,9 @@ npm run preview
 
    `check` tells you what is wrong and how to fix it, row by row. `build` will not produce a site while there are errors.
 
-4. **Set your address and deploy.** Put your domain in `mlseo.config.ts` or in `SITE_URL`, then deploy the `dist/` folder to any static host. See [docs/deploy.md](docs/deploy.md).
+4. **Set your address and time zone, then deploy.** Put your domain and your time zone in `mlseo.config.ts` (the domain can also come from `SITE_URL`), then deploy the `dist/` folder to any static host. See [docs/deploy.md](docs/deploy.md).
+
+5. **Connect the local side.** Add keys to `.env` for the services you want. See [docs/local-seo.md](docs/local-seo.md) and [docs/adapters.md](docs/adapters.md).
 
 ## What is in the box
 
@@ -74,12 +110,15 @@ npm run preview
 | `npm run mlseo links` | Prints click depth and the least-linked pages. |
 | `npm run mlseo init` | Creates an empty `data/` folder for your business. |
 | `npm run mlseo pull` | Downloads your remote data files (for example a Google Sheet) into `data/`. |
-| `npm run mlseo index-status` | Asks Google Search Console which pages are indexed and reports what changed. |
-| `npm run mlseo indexnow` | Tells Bing and the other IndexNow search engines which URLs changed. |
-| `npm run mlseo listings` | Compares each location with its public Google listing. Read only. |
+| `npm run grid` | Rank grid around each location for your search phrases. Writes `reports/grid.html`. |
+| `npm run mlseo listings` | Compares each location with its public Google listing, with rating and review counts. Read only. |
 | `npm run mlseo gbp diff` | Shows where your Business Profile listings differ from the data. |
 | `npm run mlseo gbp apply -- --yes` | Pushes phone, website link and hours from the data to the listings. |
 | `npm run mlseo gbp import` | Writes your existing listings to a starter locations file. |
+| `npm run mlseo live` | Compares the location pages of your existing website with the data. |
+| `npm run mlseo index-status` | Asks Google Search Console which pages are indexed and reports what changed. |
+| `npm run mlseo indexnow` | Tells Bing and the other IndexNow search engines which URLs changed. |
+| `npm run mcp` | Starts the read-only MCP server for AI assistants. |
 
 ### Page types
 
@@ -103,7 +142,7 @@ Astro components in `src/`, all rendering from the engine's records:
 | File | What it renders |
 | --- | --- |
 | `layouts/Base.astro` | Head tags, canonical, robots, JSON-LD, header, breadcrumbs, footer |
-| `components/Visit.astro` | Address, phone, hours table, directions link, booking button, date the facts were confirmed |
+| `components/Visit.astro` | Address, phone, hours, holiday hours, directions link, booking button, date the facts were confirmed |
 | `components/LocationCard.astro` | One location in a list, with status and distance |
 | `components/FaqList.astro` | Visible questions and answers (FAQ markup is written only for these) |
 | `templates/*.astro` | One template per page type. Edit these to change the layout. |
@@ -115,14 +154,19 @@ Each one is optional and needs its own key in `.env`. Setup steps are in [docs/a
 | Service | Used for | Writes anything? |
 | --- | --- | --- |
 | Google Sheets (published CSV) | Keeping the data where non-developers can edit it | No |
+| Google Business Profile, Business Information API | Importing listings; pushing phone, website link, hours and holiday hours | Only with `gbp apply --yes` |
+| Google Places API (New) | Listing check, and the rank grid | No |
+| DataForSEO, Google Maps results | The rank grid, as an alternative to the Places API | No |
 | Google Search Console, URL Inspection API | Index monitoring | No |
 | IndexNow | Telling Bing, Yandex, Naver, Seznam and Yep what changed | Sends URLs |
-| Google Places API (New) | Comparing your data with the public listing | No |
-| Google Business Profile, Business Information API | Importing listings, and pushing phone, website link and hours | Only with `gbp apply --yes` |
 
-### Agent skills
+### For AI assistants
 
-The repo carries instructions for coding agents, so an assistant such as Claude Code or Codex can run the routine jobs the right way. They live in `.claude/skills/` and are indexed in [AGENTS.md](AGENTS.md).
+**An MCP server.** `npm run mcp` starts a read-only [Model Context Protocol](https://modelcontextprotocol.io) server with six tools: `list_locations`, `get_location`, `get_page`, `plan`, `check` and `audit_live_page`. It gives an assistant the approved facts for each location, the title and structured data its page should have, and a way to check the live page. It has no tool that writes.
+
+**A connection to your own website is optional, and yours to choose.** If you want an assistant to prepare page changes on an existing site, give it a second connection that matches your backend: a WordPress MCP server for WordPress, your platform's own for Webflow, Shopify and others. For WordPress, [wordpress-content-mcp](https://github.com/mert-atalay/wordpress-content-mcp) is a companion project that can only save drafts, so a person still publishes. [docs/existing-site.md](docs/existing-site.md) shows the setup.
+
+**Skills.** Step-by-step instructions for routine jobs live in `.claude/skills/` and are indexed in [AGENTS.md](AGENTS.md).
 
 | Skill | Use it when |
 | --- | --- |
@@ -130,6 +174,8 @@ The repo carries instructions for coding agents, so an assistant such as Claude 
 | `mlseo-write-local-content` | A location or service page is held as thin or copied |
 | `mlseo-fix-findings` | `npm run check` or the audit reports problems |
 | `mlseo-sync-listings` | The website and Google Business Profile should agree |
+| `mlseo-local-rank-review` | You want to read a rank grid and decide what to do |
+| `mlseo-update-existing-site` | Pages on an existing website should match the data |
 | `mlseo-release` | You are about to publish |
 
 ## The checks
@@ -154,32 +200,49 @@ After the build, on the HTML:
 - No broken internal links, and every planned link is present
 - The sitemap lists exactly the indexable pages
 
+Against the outside world, when you connect it:
+
+- Listing phone, website link, hours, holiday hours and status against the data
+- Listings rated below your floor, with far fewer reviews than their sister locations, or in a different primary category
+- Live pages whose visible facts or structured data disagree with the data
+
 The full list with every code is in [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Configuration
 
-Thresholds, policies, link settings and title templates are in `mlseo.config.ts`. Every option and its default is documented in [`engine/config.ts`](engine/config.ts), and the title tokens are listed in [docs/templates.md](docs/templates.md). For example, to make stale facts hold a page instead of only warning:
+Thresholds, policies, link settings, grid settings and title templates are in `mlseo.config.ts`. Every option and its default is documented in [`engine/config.ts`](engine/config.ts), and the title tokens are listed in [docs/templates.md](docs/templates.md). For example:
 
 ```ts
 export default defineConfig({
   site: { baseUrl: "https://www.example.com" },
   quality: { staleFacts: "hold" },
+  grid: { keywords: ["bike shop", "bike repair"], size: 5, spacingKm: 1.5 },
+  listings: { websiteParams: "utm_source=google&utm_medium=organic&utm_campaign=business-profile" },
 });
 ```
 
+## Design decisions you might question
+
+- **No review stars in the markup.** Google does not show review stars for a business's own reviews of itself on its own site, so `aggregateRating` is left out on purpose. Ratings are tracked in the listing report instead.
+- **No "service in city" pages for cities without a location.** That page type is the fastest way to have a real business treated as spam.
+- **Holiday hours and the address are never pushed to Google by default.** A holiday-hours update replaces every special day on the listing, and an address change can trigger re-verification. Both need to be asked for by name.
+- **The assistant connection cannot write.** Facts flow from the data folder outward. An assistant can read them and check pages, and a person decides what is published.
+
 ## Limits
 
+- **Addresses are laid out the North American way** ("City, Region Postal"), and every location needs a region code. Phone numbers from any country work in international format. One language per site.
 - **It does not write your content.** The local paragraph for each location has to come from someone who knows the place. The kit only checks that it exists and is not a copy.
-- **It cannot promise rankings.** It removes common reasons location pages fail. It does not make a business more relevant or better reviewed.
-- **The connected services are tested against recorded responses, not live accounts.** The Search Console, IndexNow, Places and Business Profile adapters follow Google's and IndexNow's published API shapes and have unit tests with a stand-in for `fetch`. Run `gbp diff` and read its report before you ever run `gbp apply`.
+- **It cannot promise rankings.** It removes common reasons location pages and listings underperform. It does not make a business closer to the searcher or better reviewed.
+- **The connected services are tested against recorded responses, not live accounts.** Every adapter follows the provider's published API and has unit tests with a stand-in for `fetch`. Start with the read-only commands, and read `gbp diff` before you ever run `gbp apply`.
+- **The rank grid is a measurement, not Google Maps itself.** With the Places API it records the order Google's Places search returns from each point, which is close to Maps but not guaranteed to match. The DataForSEO option reads Maps results directly. Both cost money per search; the command shows the count before it runs.
 - **Business Profile API access needs Google's approval** for your Cloud project, which can take days.
-- **FAQ markup rarely produces a rich result now.** Google shows FAQ rich results for a small set of sites. The markup is still valid and still describes the page.
+- **FAQ markup rarely produces a rich result now.** It is still valid and still describes the page.
 - **`llms.txt` is a proposal**, not a standard any search engine has committed to. It is written because it costs nothing.
 
 ## Development
 
 ```sh
-npm test            # 39 tests, no network
+npm test            # 65 tests, no network
 npm run typecheck
 npm run dev         # live preview while you edit templates
 ```
@@ -188,9 +251,9 @@ The engine in `engine/` is plain TypeScript with no framework. Astro only render
 
 ## Background
 
-I work on search and measurement for a business with many locations. This project is a generic version of the approach I am applying there: one checked source of facts per location, pages that exist only when they have something of their own to say, and a gate before anything is published. It shares no code and no data with my employer, and the sample business is invented.
+I work on search and measurement for a business with more than fifty locations. This project is a generic version of the approach I am applying there: one checked source of facts per location, pages that exist only when they have something of their own to say, listings kept in step with the website, and a gate before anything is published. It shares no code and no data with my employer, and the sample business is invented.
 
-More of my work is at [mertatalay.com](https://mertatalay.com). A companion tool, [local-presence-audit](https://github.com/mert-atalay/local-presence-audit), scores a public Google listing in more depth than the listing check here.
+There is a write-up at [mertatalay.com/work/multi-location-seo](https://mertatalay.com/work/multi-location-seo/). A companion tool, [local-presence-audit](https://github.com/mert-atalay/local-presence-audit), scores a public Google listing in more depth than the listing check here.
 
 ## Licence
 

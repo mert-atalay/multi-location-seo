@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import type { Config } from "./config";
 import { parseCsv } from "./csv";
 import { haversineKm } from "./geo";
-import { parseHours } from "./hours";
+import { parseHours, parseSpecialHours } from "./hours";
 import { SLUG, hasPlaceholder, isIsoDate, slugify } from "./text";
 import type { Brand, Dataset, Faq, Finding, Location, LocationStatus, Offering, Service } from "./types";
 
@@ -58,15 +58,40 @@ function readTable(dir: string, name: string, findings: Finding[]): { file: stri
 
 const STATUSES: LocationStatus[] = ["open", "coming-soon", "temporarily-closed", "closed"];
 
-/** Accepts "+1 604 555 0142", "(604) 555-0142" for CA and US, and returns E.164 or null. */
+/**
+ * Accepts "+1 604 555 0142" and, for CA and US, "(604) 555-0142". Returns E.164, or null
+ * when the number cannot be read with certainty. Extensions and the British "(0)" habit
+ * are refused, because guessing would publish a number that does not ring.
+ */
 export function normalizePhone(raw: string, country: string): string | null {
-  const digits = raw.replace(/\D/g, "");
+  const text = raw.trim();
+  if (/[a-z]/i.test(text) || /\(0\)/.test(text)) return null;
+  const digits = text.replace(/\D/g, "");
+  const northAmerican = country === "CA" || country === "US";
   let value: string;
-  if (raw.trim().startsWith("+")) value = `+${digits}`;
-  else if ((country === "CA" || country === "US") && digits.length === 10) value = `+1${digits}`;
-  else if ((country === "CA" || country === "US") && digits.length === 11 && digits.startsWith("1")) value = `+${digits}`;
+  if (text.startsWith("+")) value = `+${digits}`;
+  else if (northAmerican && digits.length === 10) value = `+1${digits}`;
+  else if (northAmerican && digits.length === 11 && digits.startsWith("1")) value = `+${digits}`;
   else return null;
+  if (value.startsWith("+1") && value.length !== 12) return null;
   return /^\+[1-9]\d{7,14}$/.test(value) ? value : null;
+}
+
+/**
+ * The forms a number may take on a page, as digit strings: the full international number,
+ * and the national number with a one to three digit country code removed.
+ */
+export function phoneForms(e164: string): string[] {
+  const digits = e164.replace(/\D/g, "");
+  if (digits.startsWith("1") && digits.length === 11) return [digits, digits.slice(1)];
+  return [digits, ...[1, 2, 3].map((code) => digits.slice(code)).filter((national) => national.length >= 6)];
+}
+
+/** True when two phone numbers, however they are written, are the same line. */
+export function samePhone(a: string, b: string): boolean {
+  const [x, y] = [a.replace(/\D/g, "").replace(/^0+/, ""), b.replace(/\D/g, "").replace(/^0+/, "")];
+  if (x === "" || y === "") return false;
+  return x === y || phoneForms(`+${x}`).includes(y) || phoneForms(`+${y}`).includes(x);
 }
 
 /** Human-readable phone. North American numbers get the usual grouping; others stay in E.164. */
@@ -75,8 +100,9 @@ export function displayPhone(e164: string): string {
   return nanp ? `(${nanp[1]}) ${nanp[2]}-${nanp[3]}` : e164;
 }
 
-function isLink(value: string): boolean {
-  return value.startsWith("/") || /^https:\/\/[^\s]+$/.test(value);
+/** A site-relative path or an https URL. Anything else, including "//host" and "javascript:", is refused. */
+export function isLink(value: string): boolean {
+  return (value.startsWith("/") && !value.startsWith("//")) || /^https:\/\/[^\s]+$/.test(value);
 }
 
 export function loadDataset(dir: string): { dataset: Dataset; findings: Finding[] } {
@@ -100,19 +126,26 @@ export function loadDataset(dir: string): { dataset: Dataset; findings: Finding[
   for (const key of ["name", "schemaType", "category", "tagline", "description"]) {
     if (existsSync(brandFile) && text(key) === "") problem("data/missing-value", "brand.json", `"${key}" is required.`);
   }
+  for (const key of ["bookingUrl", "logo"]) {
+    if (text(key) !== "" && !isLink(text(key))) problem("data/bad-link", "brand.json", `"${key}" must start with / or https://.`);
+  }
+  const sameAs = Array.isArray(brandRaw.sameAs) ? brandRaw.sameAs.filter((v): v is string => typeof v === "string") : [];
+  if (sameAs.some((url) => !/^https:\/\/[^\s]+$/.test(url))) problem("data/bad-link", "brand.json", 'Every entry in "sameAs" must be an https:// URL.');
+  const safeLink = (key: string) => (text(key) !== "" && isLink(text(key)) ? text(key) : "");
+
   const brand: Brand = {
     name: text("name") || "Your brand",
     schemaType: text("schemaType") || "LocalBusiness",
     category: text("category") || "business",
     tagline: text("tagline"),
     description: text("description"),
-    sameAs: Array.isArray(brandRaw.sameAs) ? brandRaw.sameAs.filter((v): v is string => typeof v === "string") : [],
+    sameAs: sameAs.filter((url) => /^https:\/\/[^\s]+$/.test(url)),
     ...(text("legalName") ? { legalName: text("legalName") } : {}),
-    ...(text("logo") ? { logo: text("logo") } : {}),
+    ...(safeLink("logo") ? { logo: safeLink("logo") } : {}),
     ...(text("email") ? { email: text("email") } : {}),
     ...(text("priceRange") ? { priceRange: text("priceRange") } : {}),
     ...(text("currency") ? { currency: text("currency") } : {}),
-    ...(text("bookingUrl") ? { bookingUrl: text("bookingUrl") } : {}),
+    ...(safeLink("bookingUrl") ? { bookingUrl: safeLink("bookingUrl") } : {}),
     ...(text("bookingLabel") ? { bookingLabel: text("bookingLabel") } : {}),
   };
 
@@ -148,6 +181,9 @@ export function loadDataset(dir: string): { dataset: Dataset; findings: Finding[
     const id = get("id");
     const slug = get("slug") || slugify(`${get("city")} ${get("name")}`);
     if (id && seenIds.has(id)) bad("data/duplicate-id", `The id "${id}" is used by more than one row.`);
+    if (slug === "" && get("name") !== "") {
+      bad("data/bad-slug", `No URL could be made from "${get("city")} ${get("name")}", because it has no Latin letters or digits.`, 'Write a URL name in the "slug" column, for example "tokyo-shibuya".');
+    }
     if (slug && !SLUG.test(slug)) bad("data/bad-slug", `The slug "${slug}" may only contain lower-case letters, digits and single hyphens.`);
     if (slug && seenSlugs.has(slug)) bad("data/duplicate-slug", `The slug "${slug}" is used by more than one row.`, "Give each location its own slug; two pages cannot share a URL.");
 
@@ -168,7 +204,7 @@ export function loadDataset(dir: string): { dataset: Dataset; findings: Finding[
     }
 
     const phone = get("phone") ? normalizePhone(get("phone"), country) : null;
-    if (get("phone") && !phone) bad("data/bad-phone", `Phone "${get("phone")}" could not be read.`, "Use international format, for example +16045550142.");
+    if (get("phone") && !phone) bad("data/bad-phone", `Phone "${get("phone")}" could not be read.`, "Use international format with no extension and no (0), for example +16045550142 or +442079460958.");
 
     let hours: Location["hours"] = [];
     if (get("hours")) {
@@ -179,6 +215,15 @@ export function loadDataset(dir: string): { dataset: Dataset; findings: Finding[
       }
     } else if (status === "open") {
       bad("data/missing-value", '"hours" is empty for an open location.');
+    }
+
+    let specialHours: Location["specialHours"] = [];
+    if (get("special_hours")) {
+      try {
+        specialHours = parseSpecialHours(get("special_hours"));
+      } catch (error) {
+        bad("data/bad-hours", `Special hours: ${(error as Error).message}.`, 'Use the form "2026-12-25 closed; 2026-12-24 09:00-15:00".');
+      }
     }
 
     for (const key of ["verified_on", "review_by", "opens_on", "announcement_expires"]) {
@@ -220,6 +265,7 @@ export function loadDataset(dir: string): { dataset: Dataset; findings: Finding[
       lng,
       phone: phone!,
       hours,
+      specialHours,
       localIntro: get("local_intro"),
       verifiedOn: get("verified_on"),
       reviewBy: get("review_by"),
@@ -286,6 +332,7 @@ export function loadDataset(dir: string): { dataset: Dataset; findings: Finding[
     const id = v.id ?? "";
     const slug = v.slug || slugify(v.name ?? "");
     if (id && serviceIds.has(id)) problem("data/duplicate-id", where, `The id "${id}" is used by more than one row.`);
+    if (slug === "" && v.name) problem("data/bad-slug", where, `No URL could be made from "${v.name}", because it has no Latin letters or digits.`, 'Write a URL name in the "slug" column.');
     if (slug && !SLUG.test(slug)) problem("data/bad-slug", where, `The slug "${slug}" may only contain lower-case letters, digits and single hyphens.`);
     if (slug && serviceSlugs.has(slug)) problem("data/duplicate-slug", where, `The slug "${slug}" is used by more than one row.`);
     for (const key of ["summary", "description"]) {

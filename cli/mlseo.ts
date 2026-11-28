@@ -15,13 +15,16 @@ import {
   matchListings,
   type SyncField,
 } from "../engine/adapters/businessProfile";
+import { dataForSeoProvider, placesProvider } from "../engine/adapters/gridProviders";
 import { changedUrls, submitIndexNow } from "../engine/adapters/indexnow";
-import { compareListing, fetchPlace } from "../engine/adapters/places";
+import { compareListing, fetchPlace, networkFindings, type ListingHealth } from "../engine/adapters/places";
 import { accessToken, indexChanges, inspectUrl, pickUrls, type Fetch, type IndexHistory, type IndexStatus } from "../engine/adapters/searchConsole";
 import { auditBuild, readBuild } from "../engine/audit";
 import { FAQ_COLUMNS, LOCATION_COLUMNS, OFFERING_COLUMNS, SERVICE_COLUMNS } from "../engine/columns";
 import { toCsv } from "../engine/csv";
+import { gridHtml, gridMarkdown, historyKey, runGrid, sisterMap, summarize, syntheticProvider, type GridHistory, type GridProvider, type GridRun } from "../engine/grid";
 import { absolute } from "../engine/jsonld";
+import { auditLivePage, fetchPage, liveUrl } from "../engine/live";
 import { resolveDataDir } from "../engine/load";
 import { sitemapEntries } from "../engine/output";
 import { liveLocations, paths } from "../engine/plan";
@@ -33,8 +36,6 @@ const root = process.cwd();
 const reportsDir = join(root, "reports");
 const stateDir = join(root, ".mlseo");
 const fetcher = fetch as unknown as Fetch;
-
-if (existsSync(join(root, ".env"))) process.loadEnvFile(join(root, ".env"));
 
 const args = process.argv.slice(2);
 const command = args[0] ?? "help";
@@ -219,7 +220,7 @@ async function listings(): Promise<void> {
   const site = loadSite();
   const apiKey = need("GOOGLE_MAPS_API_KEY");
   const findings: Finding[] = [];
-  let checked = 0;
+  const health: ListingHealth[] = [];
   for (const location of liveLocations(site.dataset)) {
     if (location.status === "coming-soon") continue;
     if (!location.placeId) {
@@ -227,13 +228,125 @@ async function listings(): Promise<void> {
       continue;
     }
     const place = await fetchPlace(fetcher, apiKey, location.placeId);
-    findings.push(...compareListing(location, place, site.dataset.brand.name, absolute(site, paths.location(location))));
-    checked++;
+    const differences = compareListing(location, place, site.dataset.brand.name, absolute(site, paths.location(location)));
+    findings.push(...differences);
+    health.push({
+      locationId: location.id,
+      name: location.name,
+      status: place.businessStatus ?? "unknown",
+      category: place.primaryTypeDisplayName?.text ?? "",
+      differences: differences.length,
+      ...(place.rating !== undefined ? { rating: place.rating } : {}),
+      ...(place.userRatingCount !== undefined ? { reviews: place.userRatingCount } : {}),
+    });
   }
-  write(reportsDir, "listings.md", `# Listing check\n\n${checked} listings compared with the data.\n\n${findingsMarkdown(findings)}`);
+  findings.push(...networkFindings(health, site.config.listings.minRating));
+  const table = [
+    "| Location | Status | Primary category | Rating | Reviews | Differences from the data |",
+    "| --- | --- | --- | ---: | ---: | ---: |",
+    ...health.map((h) => `| ${h.name} | ${h.status} | ${h.category} | ${h.rating?.toFixed(1) ?? ""} | ${h.reviews ?? ""} | ${h.differences} |`),
+  ].join("\n");
+  write(reportsDir, "listings.md", `# Listing check\n\n${health.length} listings compared with the data.\n\n${table}\n\n## Findings\n\n${findingsMarkdown(findings)}`);
   const text = consoleSummary(findings);
   if (text) console.log(text + "\n");
-  console.log(`${checked} listings checked, ${findings.filter((f) => f.severity === "warning").length} differences  ->  reports/listings.md`);
+  console.log(`${health.length} listings checked, ${findings.filter((f) => f.severity === "warning").length} warnings  ->  reports/listings.md`);
+}
+
+async function live(): Promise<void> {
+  const site = loadSite();
+  const only = option("location");
+  const findings: Finding[] = [];
+  let checked = 0;
+  for (const location of liveLocations(site.dataset)) {
+    if (location.status === "coming-soon" || (only && location.id !== only)) continue;
+    const url = liveUrl(site, location);
+    try {
+      const page = await fetchPage(fetcher, url);
+      findings.push(...auditLivePage(site, location, url, page.status, page.html));
+    } catch (error) {
+      findings.push({ code: "live/unreachable", severity: "error", where: `${location.id} ${url}`, message: `The page could not be fetched: ${(error as Error).message}` });
+    }
+    checked++;
+    process.stdout.write(`\rChecked ${checked} pages`);
+  }
+  process.stdout.write("\n");
+  const clean = checked - new Set(findings.filter((f) => f.severity !== "info").map((f) => f.where)).size;
+  write(reportsDir, "live.md", `# Live site audit\n\n${checked} location pages fetched and compared with the data. ${clean} agree with it.\n\n${findingsMarkdown(findings)}`);
+  const text = consoleSummary(findings);
+  if (text) console.log(text + "\n");
+  console.log(`${checked} live pages checked, ${clean} agree with the data, ${countsText(findings)}  ->  reports/live.md`);
+  if (errorCount(findings) > 0) process.exitCode = 1;
+}
+
+async function grid(): Promise<void> {
+  const site = loadSite();
+  const demo = flag("demo");
+  const cfg = site.config.grid;
+  const size = Number(option("size") ?? cfg.size);
+  const spacingKm = Number(option("spacing") ?? cfg.spacingKm);
+  const only = option("location");
+  // Every open location is needed to recognise sister locations, even when only one is measured.
+  const open = liveLocations(site.dataset).filter((l) => l.status === "open");
+  const placeIdOf = (l: (typeof open)[number]) => (demo ? `demo:${l.id}` : l.placeId);
+  const measured = open.filter((l) => !only || l.id === only);
+  const targets = measured.filter((l) => placeIdOf(l));
+  const skipped = measured.filter((l) => !placeIdOf(l));
+  const fallback = [site.dataset.brand.category, site.dataset.services[0]?.name.toLowerCase()].filter((k): k is string => Boolean(k));
+  const keywords = option("keyword") ? [option("keyword")!] : cfg.keywords.length > 0 ? cfg.keywords : demo ? fallback : [];
+  if (keywords.length === 0) {
+    console.error('No search phrases. Add them under grid.keywords in mlseo.config.ts, or pass --keyword "bike shop".');
+    process.exit(2);
+  }
+  if (targets.length === 0) {
+    console.error("No open location has a place_id, so there is nothing to look for in the results. Fill in the place_id column.");
+    process.exit(2);
+  }
+  const requests = targets.length * keywords.length * size * size;
+
+  let provider: GridProvider;
+  if (demo) provider = syntheticProvider(open, site.dataset.brand.name);
+  else if (cfg.provider === "dataforseo") provider = dataForSeoProvider(fetcher, need("DATAFORSEO_LOGIN"), need("DATAFORSEO_PASSWORD"), cfg.language);
+  else provider = placesProvider(fetcher, need("GOOGLE_MAPS_API_KEY"), cfg.language, spacingKm);
+
+  if (!demo) {
+    console.log(`${targets.length} locations x ${keywords.length} search phrases x ${size * size} points = ${requests} billed requests to ${provider.label}.`);
+    if (flag("dry-run")) return;
+    if (requests > 100 && !flag("yes")) {
+      console.log("That is more than 100 requests. Run again with --yes to go ahead, or narrow it with --location or --keyword.");
+      return;
+    }
+  }
+
+  const sisters = sisterMap(open, placeIdOf, site.dataset.brand.name);
+  const runs: GridRun[] = [];
+  let done = 0;
+  for (const location of targets) {
+    for (const keyword of keywords) {
+      runs.push(await runGrid(provider, location, placeIdOf(location)!, keyword, size, spacingKm, sisters, () => {
+        done++;
+        if (!demo) process.stdout.write(`\r${done} of ${requests} searches`);
+      }));
+    }
+  }
+  if (!demo) process.stdout.write("\n");
+
+  const historyFile = join(stateDir, "grid.json");
+  const history = demo ? {} : readJson<GridHistory>(historyFile, {});
+  const meta = { brand: site.dataset.brand.name, provider: provider.label, date: site.today, synthetic: demo };
+  write(reportsDir, "grid.md", gridMarkdown(runs, meta, history));
+  write(reportsDir, "grid.html", gridHtml(runs, meta, history));
+  if (!demo) {
+    for (const run of runs) {
+      const s = summarize(run);
+      history[historyKey(run)] = { date: site.today, averageRank: s.averageRank, top3Share: s.top3Share };
+    }
+    write(stateDir, "grid.json", JSON.stringify(history, null, 2));
+  }
+  const top3 = runs.reduce((sum, run) => sum + summarize(run).top3, 0);
+  const points = runs.reduce((sum, run) => sum + run.cells.length, 0);
+  console.log(`${runs.length} grids, in the top 3 at ${top3} of ${points} points  ->  reports/grid.html and reports/grid.md`);
+  if (skipped.length > 0) console.log(`Skipped, no place_id: ${skipped.map((l) => l.id).join(", ")}`);
+  if (demo) console.log("These ranks are synthetic example data. Remove --demo and add a key for real results.");
 }
 
 async function gbp(): Promise<void> {
@@ -260,7 +373,7 @@ async function gbp(): Promise<void> {
   let updated = 0;
   for (const { location, listing } of matched) {
     const pageUrl = absolute(site, paths.location(location));
-    const diffs = diffListing(location, listing, pageUrl, site.config.listings.websiteParams);
+    const diffs = diffListing(location, listing, pageUrl, site.config.listings.websiteParams, site.today);
     if (diffs.length === 0) continue;
     differing++;
     lines.push(`## ${location.name} (${location.id})`, "", "| Field | Data | Listing now | Action |", "| --- | --- | --- | --- |");
@@ -270,7 +383,7 @@ async function gbp(): Promise<void> {
       console.log(`${location.id.padEnd(14)} ${diff.field.padEnd(8)} data: ${diff.ours}\n${" ".repeat(24)}listing: ${diff.theirs}`);
     }
     lines.push("");
-    const patch = buildPatch(location, diffs, only, pageUrl, site.config.listings.websiteParams);
+    const patch = buildPatch(location, diffs, only, pageUrl, site.config.listings.websiteParams, site.today);
     if (apply && patch) {
       await applyPatch(fetcher, token, listing.name, patch);
       updated++;
@@ -301,9 +414,11 @@ Setup
 Connected services (each needs keys in .env)
   index-status       Ask Google Search Console which pages are indexed    [--limit 200]
   indexnow           Tell Bing and other IndexNow engines what changed    [--all] [--dry-run]
-  listings           Compare each location with its public Google listing (read only)
+  grid               Rank grid around each location for your search phrases  [--demo] [--location id] [--keyword "x"] [--dry-run] [--yes]
+  live               Compare your existing website's location pages with the data  [--location id]
+  listings           Compare each location with its public Google listing, with rating and review counts (read only)
   gbp diff           Show where Business Profile listings differ from the data
-  gbp apply --yes    Push phone, website link and hours to the listings   [--only phone,website,hours,address]
+  gbp apply --yes    Push phone, website link and hours to the listings   [--only phone,website,hours,special-hours,address]
   gbp import         Write your existing listings to data/locations.from-gbp.csv
 
 Options
@@ -340,6 +455,10 @@ async function main(): Promise<void> {
       return indexNow();
     case "listings":
       return listings();
+    case "grid":
+      return grid();
+    case "live":
+      return live();
     case "gbp":
       return gbp();
     case "where":

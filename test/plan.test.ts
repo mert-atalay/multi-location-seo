@@ -17,10 +17,10 @@ test("plan: hubs are only built when they list enough locations", () => {
     makeLocation({ id: "d", city: "Portland", region: "OR", regionName: "Oregon" }),
   ];
   const site = makeSite(makeDataset({ locations }));
-  assert.ok(site.pageById.has(ids.region("BC")));
-  assert.ok(site.pageById.has(ids.city("BC", "Vancouver")));
-  assert.ok(!site.pageById.has(ids.city("BC", "Victoria")), "a city with one location gets no hub");
-  assert.ok(!site.pageById.has(ids.region("OR")), "a region with one location gets no hub");
+  assert.ok(site.pageById.has(ids.region("CA-BC")));
+  assert.ok(site.pageById.has(ids.city("CA-BC", "Vancouver")));
+  assert.ok(!site.pageById.has(ids.city("CA-BC", "Victoria")), "a city with one location gets no hub");
+  assert.ok(!site.pageById.has(ids.region("CA-OR")), "a region with one location gets no hub");
   assert.ok(site.skipped.some((s) => s.family === "region" && s.key === "Oregon"));
   assert.equal(site.pageById.get(ids.location("a"))!.path, `/locations/${locations[0]!.slug}/`);
 });

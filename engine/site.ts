@@ -17,11 +17,40 @@ export interface Site extends LinkContext {
   linkStats: PageLinkStats[];
 }
 
-/** The date checks are run against: MLSEO_TODAY, then the demo's frozen date, then the real date. */
-export function resolveToday(dataset: Dataset, env: NodeJS.ProcessEnv = process.env): string {
+/** The calendar date at `now` in a time zone, as YYYY-MM-DD. An empty zone means the computer's own. */
+export function dateInZone(now: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", ...(timeZone ? { timeZone } : {}) }).formatToParts(now);
+  const get = (type: string) => parts.find((p) => p.type === type)!.value;
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+/** The date checks are run against: MLSEO_TODAY, then the demo's frozen date, then today in the site's time zone. */
+export function resolveToday(dataset: Dataset, env: NodeJS.ProcessEnv = process.env, timeZone = "", now = new Date()): string {
   const forced = env.MLSEO_TODAY;
   if (forced && isIsoDate(forced)) return forced;
-  return dataset.frozenDate ?? new Date().toISOString().slice(0, 10);
+  return dataset.frozenDate ?? dateInZone(now, timeZone);
+}
+
+/** Problems with mlseo.config.ts itself. */
+export function configFindings(cfg: Config): Finding[] {
+  const findings: Finding[] = [];
+  if (!/^https?:\/\/[^\s/?#]+$/.test(cfg.site.baseUrl)) {
+    findings.push({
+      code: "config/bad-base-url",
+      severity: "error",
+      where: "mlseo.config.ts or SITE_URL",
+      message: `The site address is "${cfg.site.baseUrl}". It must look like https://www.example.com, with no path.`,
+      fix: "Set site.baseUrl in mlseo.config.ts, or SITE_URL in the environment or in .env.",
+    });
+  }
+  if (cfg.site.timeZone) {
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: cfg.site.timeZone });
+    } catch {
+      findings.push({ code: "config/bad-time-zone", severity: "error", where: "mlseo.config.ts", message: `"${cfg.site.timeZone}" is not a time zone name.`, fix: 'Use an IANA name such as "America/Toronto".' });
+    }
+  }
+  return findings;
 }
 
 /** Build the site model from an already loaded dataset. Used by tests. */
@@ -39,7 +68,7 @@ export function assemble(dataset: Dataset, cfg: Config, today: string, loadFindi
     ...ctx,
     skipped: plan.skipped,
     redirects: plan.redirects,
-    findings: [...loadFindings, ...plan.findings, ...graph.findings],
+    findings: [...configFindings(cfg), ...loadFindings, ...plan.findings, ...graph.findings],
     edges: graph.edges,
     linkStats: graph.stats,
   };
@@ -51,7 +80,8 @@ export function loadSite(options: { fresh?: boolean; root?: string } = {}): Site
   if (cached && !options.fresh) return cached;
   const dir = resolveDataDir(config, options.root);
   const { dataset, findings } = loadDataset(dir);
-  cached = assemble(dataset, config, resolveToday(dataset), findings);
+  const zoneIsValid = configFindings(config).every((f) => f.code !== "config/bad-time-zone");
+  cached = assemble(dataset, config, resolveToday(dataset, process.env, zoneIsValid ? config.site.timeZone : ""), findings);
   return cached;
 }
 

@@ -1,3 +1,4 @@
+import "./engine/env";
 import { defineConfig } from "./engine/config";
 
 // Everything you can change is listed, with its default, in engine/config.ts.
@@ -5,8 +6,11 @@ import { defineConfig } from "./engine/config";
 export default defineConfig({
   site: {
     // Your public origin. In CI you can set SITE_URL instead of editing this file.
-    baseUrl: process.env.SITE_URL ?? "https://northbound.example",
+    baseUrl: process.env.SITE_URL || "https://northbound.example",
     locale: "en-CA",
+    // The time zone your locations keep. "Today" is worked out in it, which decides when
+    // holiday hours and announcements stop being shown. Empty uses this computer's zone.
+    timeZone: "America/Vancouver",
   },
 
   // Remote copies of your data files. `npm run mlseo pull` downloads them into data/
@@ -15,4 +19,10 @@ export default defineConfig({
   sources: {
     // "locations.csv": "https://docs.google.com/spreadsheets/d/e/<id>/pub?gid=0&single=true&output=csv",
   },
+
+  // The searches the rank grid runs around each location: `npm run grid`.
+  // grid: { keywords: ["bike shop", "bike repair"], size: 5, spacingKm: 1.5 },
+
+  // If your location pages live on another system, where they are: `npm run mlseo live`.
+  // live: { locationUrl: "https://www.example.com/locations/{slug}/" },
 });

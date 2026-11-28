@@ -9,6 +9,12 @@ export interface Config {
     /** BCP 47 tag for <html lang> and date formatting. */
     locale: string;
     hourFormat: "12h" | "24h";
+    /**
+     * IANA time zone, for example "America/Toronto". "Today" is worked out in this zone,
+     * which decides when holiday hours and announcements expire. Empty uses the zone of
+     * the computer running the build, which on most CI services is UTC.
+     */
+    timeZone: string;
   };
   /** "auto" uses data/ when it exists and the bundled demo otherwise. */
   dataDir: string;
@@ -48,6 +54,30 @@ export interface Config {
      * Example: "utm_source=google&utm_medium=organic&utm_campaign=business-profile"
      */
     websiteParams: string;
+    /** `mlseo listings` warns about any listing rated below this. */
+    minRating: number;
+  };
+  /** Local rank grid: `mlseo grid`. */
+  grid: {
+    /** "places" uses the Google Places API with your Maps key. "dataforseo" reads Google Maps results through DataForSEO. */
+    provider: "places" | "dataforseo";
+    /** Points per side. 5 means a 5 by 5 grid of 25 searches per keyword per location. */
+    size: number;
+    /** Distance between neighbouring grid points. */
+    spacingKm: number;
+    /** What customers type, for example "bike shop" or "bike repair near me". */
+    keywords: string[];
+    /** Language of the search, as a two-letter code. */
+    language: string;
+  };
+  /** Checking a site that this kit does not build: `mlseo live`. */
+  live: {
+    /**
+     * Where each location's page is on your existing site. {slug} and {id} are replaced.
+     * Leave empty to check this kit's own URLs under site.baseUrl.
+     * Example: "https://www.example.com/stores/{slug}/"
+     */
+    locationUrl: string;
   };
   /** Title, heading and description patterns. Tokens in {braces} are filled per page. */
   templates: {
@@ -71,7 +101,7 @@ export interface PageTemplate {
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
 
 export const defaults: Config = {
-  site: { baseUrl: "https://example.com", locale: "en-CA", hourFormat: "12h" },
+  site: { baseUrl: "https://example.com", locale: "en-CA", hourFormat: "12h", timeZone: "" },
   dataDir: "auto",
   sources: {},
   families: {
@@ -92,7 +122,9 @@ export const defaults: Config = {
     minInboundLinks: 2,
   },
   links: { nearbyCount: 3, nearbyMaxKm: 75, distanceUnit: "km" },
-  listings: { websiteParams: "" },
+  listings: { websiteParams: "", minRating: 4.0 },
+  grid: { provider: "places", size: 5, spacingKm: 1.5, keywords: [], language: "en" },
+  live: { locationUrl: "" },
   templates: {
     home: {
       title: "{brand} | {tagline}",
