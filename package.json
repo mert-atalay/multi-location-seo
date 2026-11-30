@@ -1,6 +1,6 @@
 {
   "name": "multi-location-seo",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Programmatic SEO starter for businesses with real locations: one checked dataset in; location pages, schema, internal links, sitemap and a quality gate out.",
   "license": "MIT",
   "author": "Mert Atalay",
@@ -20,7 +20,8 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts",
     "mcp": "tsx cli/mcp.ts",
-    "grid": "tsx cli/mlseo.ts grid"
+    "grid": "tsx cli/mlseo.ts grid",
+    "answers": "tsx cli/mlseo.ts answers"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

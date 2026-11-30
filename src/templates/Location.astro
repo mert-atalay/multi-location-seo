@@ -2,6 +2,7 @@
 import FaqList from "../components/FaqList.astro";
 import LocationCard from "../components/LocationCard.astro";
 import Visit from "../components/Visit.astro";
+import { locationAnswer } from "../../engine/answer";
 import { formatDistance } from "../../engine/geo";
 import { activeAnnouncement, faqsFor, nearbyLocations, servicesAt } from "../../engine/links";
 import type { PlannedPage } from "../../engine/types";
@@ -20,6 +21,7 @@ const nearby = nearbyLocations(site, location.id);
 <p class="lead">
   {brand.category.charAt(0).toUpperCase() + brand.category.slice(1)} in {location.neighbourhood ? `${location.neighbourhood}, ` : ""}{location.city}
 </p>
+<p class="answer" data-answer>{locationAnswer(site, location)}</p>
 
 <div class="split">
   <div>

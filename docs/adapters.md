@@ -96,3 +96,27 @@ Google reviews edits before showing them, which can take from minutes to a few d
 2. For every difference, find out which side is right. If the listing is right, fix the row.
 3. Run `gbp diff` again until only differences you want to push remain.
 4. `npm run mlseo gbp apply -- --yes --only hours` for one field first.
+
+## AI answer check
+
+`npm run answers` asks one or more AI assistants, with web search on, the questions in `answers.prompts`, once per location, and writes `reports/answers.md`. What it measures and how to read it is in [ai-search.md](ai-search.md#the-ai-answer-check).
+
+Choose the assistants in `mlseo.config.ts` under `answers.engines`, or per run with `--engine openai,perplexity`. Each needs a key from its provider:
+
+| Assistant | Key in `.env` | Where to get it | What the kit calls |
+| --- | --- | --- | --- |
+| `openai` | `OPENAI_API_KEY` | platform.openai.com | Responses API, `web_search` tool, with the location's city, region and country as the searcher's place |
+| `perplexity` | `PERPLEXITY_API_KEY` | perplexity.ai account settings, API | Agent API, `web_search` tool, with the location's coordinates |
+| `gemini` | `GEMINI_API_KEY` | aistudio.google.com | `generateContent` with Grounding with Google Search |
+
+Things to know:
+
+- **Models are named in the config** (`answers.models`). Providers retire models several times a year. If a run fails with a "model not found" error, put a current model id there. The defaults were current in November 2026.
+- **Gemini takes no searcher location**, so the place has to be in the question. The default questions include it. Gemini also returns its sources as redirect addresses, so the report names the website but cannot tell whether your own page, rather than just your site, was used.
+- **Cost.** Each question is billed for the model's tokens and usually a fee per search. `--dry-run` prints the number of questions. Runs above 40 questions need `--yes`.
+- **History** is kept in `.mlseo/answers.json`, so the report can show the previous run's share next to this one. `reports/answers.json` holds every answer's result from the last run.
+- `npm run answers -- --demo` needs no key and writes a report from made-up answers, to show the format.
+
+## Entity check
+
+`npm run mlseo entity` needs no key. It searches Wikidata for the brand name through Wikidata's public API and writes `reports/entity.md`. It only reads.

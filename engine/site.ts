@@ -2,6 +2,7 @@
 // The command-line tool and the Astro pages both start here, so they always agree.
 
 import config from "../mlseo.config";
+import { parseContentSignal } from "./aiCrawlers";
 import type { Config } from "./config";
 import { buildGraph, type LinkContext } from "./links";
 import { loadDataset, resolveDataDir } from "./load";
@@ -48,6 +49,14 @@ export function configFindings(cfg: Config): Finding[] {
       new Intl.DateTimeFormat("en", { timeZone: cfg.site.timeZone });
     } catch {
       findings.push({ code: "config/bad-time-zone", severity: "error", where: "mlseo.config.ts", message: `"${cfg.site.timeZone}" is not a time zone name.`, fix: 'Use an IANA name such as "America/Toronto".' });
+    }
+  }
+  if (cfg.ai.contentSignal) {
+    const { signals, problems } = parseContentSignal(cfg.ai.contentSignal);
+    if (problems.length > 0) {
+      findings.push({ code: "config/bad-content-signal", severity: "error", where: "mlseo.config.ts", message: `ai.contentSignal: ${problems.join("; ")}.`, fix: 'Use the form "search=yes, ai-input=yes, ai-train=no".' });
+    } else if (cfg.ai.training === "disallow" && signals["ai-train"] === "yes") {
+      findings.push({ code: "config/bad-content-signal", severity: "warning", where: "mlseo.config.ts", message: "ai.training is \"disallow\" but ai.contentSignal says ai-train=yes. robots.txt would say both.", fix: "Make the two agree." });
     }
   }
   return findings;

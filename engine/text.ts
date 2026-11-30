@@ -97,3 +97,33 @@ export function formatDate(iso: string, locale: string): string {
     new Date(`${iso}T00:00:00Z`),
   );
 }
+
+const PLATFORMS: [RegExp, string][] = [
+  [/(^|\.)maps\.apple\.com$/, "Apple Maps"],
+  [/(^|\.)bing\.com$/, "Bing"],
+  [/(^|\.)yelp\.[a-z.]+$/, "Yelp"],
+  [/(^|\.)facebook\.com$/, "Facebook"],
+  [/(^|\.)instagram\.com$/, "Instagram"],
+  [/(^|\.)linkedin\.com$/, "LinkedIn"],
+  [/(^|\.)youtube\.com$/, "YouTube"],
+  [/(^|\.)tiktok\.com$/, "TikTok"],
+  [/(^|\.)(x|twitter)\.com$/, "X"],
+  [/(^|\.)tripadvisor\.[a-z.]+$/, "Tripadvisor"],
+  [/(^|\.)foursquare\.com$/, "Foursquare"],
+  [/(^|\.)nextdoor\.[a-z.]+$/, "Nextdoor"],
+  [/(^|\.)bbb\.org$/, "Better Business Bureau"],
+  [/(^|\.)wikipedia\.org$/, "Wikipedia"],
+  [/(^|\.)wikidata\.org$/, "Wikidata"],
+  [/(^|\.)google\.[a-z.]+$/, "Google"],
+];
+
+/** A readable name for a profile link: "Yelp" for a yelp.com URL, the host name otherwise. */
+export function profileLabel(url: string): string {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return url;
+  }
+  return PLATFORMS.find(([pattern]) => pattern.test(host))?.[1] ?? host.replace(/^www\./, "");
+}

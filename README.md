@@ -1,8 +1,8 @@
 # multi-location-seo
 
-Local and programmatic SEO for businesses with real locations: franchises, clinics, shops, schools, branches.
+Local, programmatic and AI search SEO for businesses with real locations: franchises, clinics, shops, schools, branches.
 
-You keep one checked set of facts about your locations. The kit turns it into location pages, structured data and Google Business Profile updates, measures how each location ranks in the area around it, and refuses to publish pages that have nothing of their own to say.
+You keep one checked set of facts about your locations. The kit turns it into location pages, structured data and Google Business Profile updates, measures how each location ranks in the area around it and whether AI assistants name it, and refuses to publish pages that have nothing of their own to say.
 
 It is a template repository: download it, replace the sample data with your own, add keys for the services you want, and run it.
 
@@ -21,6 +21,7 @@ A business with 5, 50 or 500 physical locations is found in a different way, and
 - **Its own locations compete.** In a city with three branches, one can sit above another for the same search.
 - **Its pages copy each other.** Half the "service in city" pages are one paragraph with the name swapped.
 - **Nobody knows what is indexed**, or which listings have gone stale.
+- **Assistants now answer for it.** Someone asks ChatGPT or Google's AI Mode for a place nearby and gets one or two names. Whether a location is among them depends on crawlers being let in, on facts an assistant can quote, and on the directories it reads.
 
 This kit is built around those problems. It has no feature for inventing pages about places where you have no location.
 
@@ -35,6 +36,8 @@ This kit is built around those problems. It has no feature for inventing pages a
 | **Google Business Profile** | Import your listings as a starting dataset. See where each listing differs from the data. Push phone, website link, hours and holiday hours when you say so. |
 | **Local rank grid** | Run the same search from a grid of points around each location and see where it ranks, who holds first place where it does not, and where a sister location is ahead of it. |
 | **Listing health** | Status, primary category, rating and review count for every listing, with the outliers pointed out. |
+| **AI search** | Each location's facts stated as sentences an assistant can quote, a Markdown copy of every location page, `llms.txt` and `llms-full.txt`, a `robots.txt` that separates AI search crawlers from training crawlers, and links from each location to its profiles on other platforms. |
+| **AI answer check** | Ask ChatGPT search, Perplexity or Gemini what a customer would ask near each location. See whether the location was named, whether a sister location was named instead, and which websites the answer used. |
 | **Index monitoring** | Which pages Google has indexed, which dropped out, and where Google chose a different canonical. |
 | **A build that checks itself** | After the build, every page's HTML is compared with the plan: headings, canonicals, robots tags, structured data, links and the sitemap. |
 
@@ -46,7 +49,7 @@ This kit is built around those problems. It has no feature for inventing pages a
 
 **1. Let it build the site.** The kit produces a complete static site with Astro. This is the path the example uses.
 
-**2. Keep the website you have.** If your location pages already live in WordPress or another system and are staying there, keep only the facts here. `npm run mlseo live` compares your live pages and their structured data with the data and lists every disagreement. The Business Profile sync, the rank grid, listing health and index monitoring all work the same. See [docs/existing-site.md](docs/existing-site.md).
+**2. Keep the website you have.** If your location pages already live in WordPress or another system and are staying there, keep only the facts here. `npm run mlseo live` compares your live pages and their structured data with the data and lists every disagreement, and reads your `robots.txt` for AI crawlers that are shut out. The Business Profile sync, the rank grid, the AI answer check, listing health and index monitoring all work the same. See [docs/existing-site.md](docs/existing-site.md).
 
 ## Try the example
 
@@ -111,11 +114,13 @@ The reports are committed here so you can read them first: [pre-build check](doc
 | `npm run mlseo init` | Creates an empty `data/` folder for your business. |
 | `npm run mlseo pull` | Downloads your remote data files (for example a Google Sheet) into `data/`. |
 | `npm run grid` | Rank grid around each location for your search phrases. Writes `reports/grid.html`. |
+| `npm run answers` | Asks AI assistants what a customer would ask near each location. Writes `reports/answers.md`. |
+| `npm run mlseo entity` | Looks the brand up on Wikidata and lists which locations have their own profiles. No key needed. |
 | `npm run mlseo listings` | Compares each location with its public Google listing, with rating and review counts. Read only. |
 | `npm run mlseo gbp diff` | Shows where your Business Profile listings differ from the data. |
 | `npm run mlseo gbp apply -- --yes` | Pushes phone, website link and hours from the data to the listings. |
 | `npm run mlseo gbp import` | Writes your existing listings to a starter locations file. |
-| `npm run mlseo live` | Compares the location pages of your existing website with the data. |
+| `npm run mlseo live` | Compares the location pages of your existing website with the data, and checks AI crawler access. |
 | `npm run mlseo index-status` | Asks Google Search Console which pages are indexed and reports what changed. |
 | `npm run mlseo indexnow` | Tells Bing and the other IndexNow search engines which URLs changed. |
 | `npm run mcp` | Starts the read-only MCP server for AI assistants. |
@@ -159,8 +164,12 @@ Each one is optional and needs its own key in `.env`. Setup steps are in [docs/a
 | DataForSEO, Google Maps results | The rank grid, as an alternative to the Places API | No |
 | Google Search Console, URL Inspection API | Index monitoring | No |
 | IndexNow | Telling Bing, Yandex, Naver, Seznam and Yep what changed | Sends URLs |
+| OpenAI, Perplexity or Gemini API, with web search | The AI answer check | No |
+| Wikidata | The entity check. No key | No |
 
 ### For AI assistants
+
+**AI search.** How the kit handles AI crawlers, quotable facts, profiles on other platforms and the answer check is in [docs/ai-search.md](docs/ai-search.md).
 
 **An MCP server.** `npm run mcp` starts a read-only [Model Context Protocol](https://modelcontextprotocol.io) server with six tools: `list_locations`, `get_location`, `get_page`, `plan`, `check` and `audit_live_page`. It gives an assistant the approved facts for each location, the title and structured data its page should have, and a way to check the live page. It has no tool that writes.
 
@@ -175,6 +184,7 @@ Each one is optional and needs its own key in `.env`. Setup steps are in [docs/a
 | `mlseo-fix-findings` | `npm run check` or the audit reports problems |
 | `mlseo-sync-listings` | The website and Google Business Profile should agree |
 | `mlseo-local-rank-review` | You want to read a rank grid and decide what to do |
+| `mlseo-ai-search-review` | You want to know whether AI assistants can reach, read and recommend the locations |
 | `mlseo-update-existing-site` | Pages on an existing website should match the data |
 | `mlseo-release` | You are about to publish |
 
@@ -199,18 +209,21 @@ After the build, on the HTML:
 - No opening hours marked up for a location that is not open
 - No broken internal links, and every planned link is present
 - The sitemap lists exactly the indexable pages
+- `robots.txt` lets every AI search crawler in
+- Every indexable location page has its Markdown copy, with the phone and street from the data, and no held page has one
 
 Against the outside world, when you connect it:
 
 - Listing phone, website link, hours, holiday hours and status against the data
 - Listings rated below your floor, with far fewer reviews than their sister locations, or in a different primary category
 - Live pages whose visible facts or structured data disagree with the data
+- AI search crawlers blocked by the live site's `robots.txt`, pages marked `nosnippet`, and pages with no sentence an assistant could quote
 
 The full list with every code is in [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Configuration
 
-Thresholds, policies, link settings, grid settings and title templates are in `mlseo.config.ts`. Every option and its default is documented in [`engine/config.ts`](engine/config.ts), and the title tokens are listed in [docs/templates.md](docs/templates.md). For example:
+Thresholds, policies, link settings, grid settings, AI search settings and title templates are in `mlseo.config.ts`. Every option and its default is documented in [`engine/config.ts`](engine/config.ts), and the title tokens are listed in [docs/templates.md](docs/templates.md). For example:
 
 ```ts
 export default defineConfig({
@@ -218,6 +231,8 @@ export default defineConfig({
   quality: { staleFacts: "hold" },
   grid: { keywords: ["bike shop", "bike repair"], size: 5, spacingKm: 1.5 },
   listings: { websiteParams: "utm_source=google&utm_medium=organic&utm_campaign=business-profile" },
+  ai: { training: "disallow", contentSignal: "search=yes, ai-input=yes, ai-train=no" },
+  answers: { engines: ["openai", "perplexity"], runs: 3 },
 });
 ```
 
@@ -226,6 +241,7 @@ export default defineConfig({
 - **No review stars in the markup.** Google does not show review stars for a business's own reviews of itself on its own site, so `aggregateRating` is left out on purpose. Ratings are tracked in the listing report instead.
 - **No "service in city" pages for cities without a location.** That page type is the fastest way to have a real business treated as spam.
 - **Holiday hours and the address are never pushed to Google by default.** A holiday-hours update replaces every special day on the listing, and an address change can trigger re-verification. Both need to be asked for by name.
+- **No "AI visibility score".** Nobody outside the AI companies knows how an assistant weighs its sources, so a number out of 100 would be invented. The kit reports what can be checked: a crawler is blocked or not, a location was named or not. The reasoning is in [docs/ai-search.md](docs/ai-search.md).
 - **The assistant connection cannot write.** Facts flow from the data folder outward. An assistant can read them and check pages, and a person decides what is published.
 
 ## Limits
@@ -235,14 +251,15 @@ export default defineConfig({
 - **It cannot promise rankings.** It removes common reasons location pages and listings underperform. It does not make a business closer to the searcher or better reviewed.
 - **The connected services are tested against recorded responses, not live accounts.** Every adapter follows the provider's published API and has unit tests with a stand-in for `fetch`. Start with the read-only commands, and read `gbp diff` before you ever run `gbp apply`.
 - **The rank grid is a measurement, not Google Maps itself.** With the Places API it records the order Google's Places search returns from each point, which is close to Maps but not guaranteed to match. The DataForSEO option reads Maps results directly. Both cost money per search; the command shows the count before it runs.
+- **The AI answer check is a sample.** Assistants answer the same question differently each time, and the API is not the consumer app, which knows who is asking and where they are. Ask each question several times and compare runs over months. It costs money per question; the command shows the count before it runs.
 - **Business Profile API access needs Google's approval** for your Cloud project, which can take days.
 - **FAQ markup rarely produces a rich result now.** It is still valid and still describes the page.
-- **`llms.txt` is a proposal**, not a standard any search engine has committed to. It is written because it costs nothing.
+- **`llms.txt` and the Markdown copies are a proposal**, not a standard any search engine has committed to. They are written because they cost nothing and are always in step with the pages.
 
 ## Development
 
 ```sh
-npm test            # 65 tests, no network
+npm test            # 93 tests, no network
 npm run typecheck
 npm run dev         # live preview while you edit templates
 ```

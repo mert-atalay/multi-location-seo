@@ -16,7 +16,7 @@ Each table can be a `.csv` or a `.json` file (an array of records with the same 
 | `legalName`, `logo`, `email`, `priceRange` | no | Added to the organization markup and the footer when present. |
 | `currency` | no | ISO code used for prices when a location's country is not one the kit knows. |
 | `bookingUrl`, `bookingLabel` | no | The default button on location pages. A location can override the link. |
-| `sameAs` | no | A list of your official profile URLs. |
+| `sameAs` | no | A list of the brand's official profile URLs: social profiles, and a Wikipedia or Wikidata page if one exists. Linked in the footer and stated in the organisation markup. Pages for single locations belong in the `profiles` column instead. |
 
 ## locations.csv
 
@@ -44,6 +44,7 @@ One row per physical location.
 | `manager` | no | A name to show on the page. |
 | `photo`, `photo_alt` | no | A path under `public/` or an `https://` URL, and its description. |
 | `place_id` | no | The Google Maps place id. Needed for the listing check, and used to match Business Profile listings. |
+| `profiles` | no | This location's own pages on other platforms, as `https://` URLs separated by semicolons: Apple Maps, Bing Places, Yelp, Facebook and so on. Shown under "Also on" and added to the markup as `sameAs`. Two locations must not share one. See [ai-search.md](ai-search.md#profiles-elsewhere). |
 | `booking_url` | no | Overrides the brand's booking link for this location. |
 | `announcement`, `announcement_expires` | no | A dated notice at the top of the page. It disappears by itself the day after it expires. An announcement without an end date is an error. |
 | `verified_on` | yes | The date someone who knows confirmed the facts in this row. |

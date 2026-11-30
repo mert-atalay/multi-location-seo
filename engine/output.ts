@@ -1,6 +1,9 @@
 // Files search engines and hosts read: sitemap, robots.txt, llms.txt and redirects.
 
+import { buildRobotsTxt } from "./aiCrawlers";
+import { hoursSummary } from "./hours";
 import { absolute, displayName } from "./jsonld";
+import { displayPhone } from "./load";
 import { regionGroups, servicePages, type LinkContext } from "./links";
 import type { PlannedPage, Redirect } from "./types";
 
@@ -37,7 +40,7 @@ export function sitemapFiles(ctx: LinkContext, limit = SITEMAP_LIMIT): { path: s
 }
 
 export function robotsTxt(ctx: LinkContext): string {
-  return `User-agent: *\nAllow: /\n\nSitemap: ${absolute(ctx, "/sitemap.xml")}\n`;
+  return buildRobotsTxt({ sitemapUrl: absolute(ctx, "/sitemap.xml"), training: ctx.config.ai.training, contentSignal: ctx.config.ai.contentSignal });
 }
 
 /**
@@ -58,8 +61,12 @@ export function llmsTxt(ctx: LinkContext): string {
   for (const group of regionGroups(ctx)) {
     for (const { location, page } of group.locations) {
       if (!indexable(page)) continue;
-      lines.push(`- [${displayName(ctx, location)}](${absolute(ctx, page.path)}): ${location.street}, ${location.city}, ${location.region} ${location.postalCode}`);
+      const hours = location.status === "open" ? ` ${hoursSummary(location.hours, ctx.config.site.hourFormat)}` : "";
+      lines.push(`- [${displayName(ctx, location)}](${absolute(ctx, page.path)}): ${location.street}, ${location.city}, ${location.region} ${location.postalCode}. Phone ${displayPhone(location.phone)}.${hours}`);
     }
+  }
+  if (ctx.config.ai.markdown) {
+    lines.push("", "## Optional", "", `- [Every location in one file](${absolute(ctx, "/llms-full.txt")}): hours, services, directions and questions for each location, as Markdown`);
   }
   return lines.join("\n") + "\n";
 }

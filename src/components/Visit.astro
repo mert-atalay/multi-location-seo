@@ -4,7 +4,7 @@
 import { SHOWN_SPECIAL_DAYS, specialDayText, upcomingSpecialHours, weekTable } from "../../engine/hours";
 import { displayName, mapUrl } from "../../engine/jsonld";
 import { displayPhone } from "../../engine/load";
-import { formatDate } from "../../engine/text";
+import { formatDate, profileLabel } from "../../engine/text";
 import type { Location } from "../../engine/types";
 import { brand, cityLine, site } from "../lib/view";
 
@@ -70,6 +70,12 @@ const shortDate = (iso: string) =>
     <>
       <h3>Manager</h3>
       <p>{location.manager}</p>
+    </>
+  )}
+  {location.profiles.length > 0 && (
+    <>
+      <h3>Also on</h3>
+      <p class="small">{location.profiles.map((url, index) => <>{index > 0 && ", "}<a href={url} rel="noopener">{profileLabel(url)}</a></>)}</p>
     </>
   )}
   {bookingUrl && location.status === "open" && (

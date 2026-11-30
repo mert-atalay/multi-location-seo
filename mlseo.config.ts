@@ -23,6 +23,13 @@ export default defineConfig({
   // The searches the rank grid runs around each location: `npm run grid`.
   // grid: { keywords: ["bike shop", "bike repair"], size: 5, spacingKm: 1.5 },
 
+  // AI search. `training: "disallow"` turns away crawlers that collect training text and
+  // leaves AI search crawlers alone. See docs/ai-search.md.
+  // ai: { training: "disallow", contentSignal: "search=yes, ai-input=yes, ai-train=no" },
+
+  // The questions `npm run answers` puts to AI assistants near each location, and which assistants.
+  // answers: { engines: ["openai"], prompts: ["Which {category} would you recommend in {area}?"], runs: 3 },
+
   // If your location pages live on another system, where they are: `npm run mlseo live`.
   // live: { locationUrl: "https://www.example.com/locations/{slug}/" },
 });

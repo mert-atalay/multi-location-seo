@@ -68,6 +68,7 @@ Every page also carries breadcrumbs. Header and footer links exist but are not c
 | --- | --- | --- |
 | `config/bad-base-url` | error | The site address is empty or is not of the form `https://www.example.com` |
 | `config/bad-time-zone` | error | `site.timeZone` is not a time zone name |
+| `config/bad-content-signal` | error or warning | `ai.contentSignal` has an unknown key or value, or contradicts `ai.training` |
 
 ### Data
 
@@ -81,6 +82,8 @@ Every page also carries breadcrumbs. Header and footer links exist but are not c
 | `data/bad-phone`, `data/bad-hours`, `data/bad-coordinates` | error | The value could not be read; the message says why |
 | `data/duplicate-address` | error | Two live locations at the same address |
 | `data/duplicate-phone` | warning | Two live locations share a phone number |
+| `data/duplicate-profile` | warning | Two locations share a profile URL, or a location lists the brand's own page |
+| `data/no-sameas` | note | `sameAs` in brand.json is empty |
 | `data/coordinates-far` | warning | More than 60 km from another location in the same city |
 | `data/missing-alt` | warning | A photo with no description |
 | `data/closed-without-redirect` | warning | A closed location's URL will return 404 |
@@ -122,6 +125,9 @@ Every page also carries breadcrumbs. Header and footer links exist but are not c
 | `built/schema-hours` | Hours marked up for a location that is not open |
 | `built/broken-link`, `built/planned-link-missing` | A link to nowhere, or a planned link the template dropped |
 | `built/sitemap` | The sitemap and the set of indexable pages differ |
+| `built/robots-blocks-search` | The built `robots.txt` shuts out an AI search or user crawler |
+| `built/markdown-missing`, `built/markdown-facts` | An indexable location page has no Markdown copy, or the copy lacks the phone or street |
+| `built/markdown-unplanned` | A Markdown copy exists for a held page |
 
 ### Listings (`npm run mlseo listings`)
 
@@ -142,6 +148,19 @@ Every page also carries breadcrumbs. Header and footer links exist but are not c
 | `live/noindex`, `live/canonical`, `live/h1-count` | The page hides itself, names another page as canonical, or has no single main heading |
 | `live/schema-missing`, `live/schema-invalid`, `live/schema-incomplete` | No usable structured data, or a field missing from it |
 | `live/schema-mismatch`, `live/schema-hours` | The structured data states a different phone, address, position or opening hours |
+
+### AI search (`npm run mlseo live`)
+
+| Code | Meaning |
+| --- | --- |
+| `ai/crawler-blocked` | `robots.txt` keeps an AI search or user crawler away from location pages |
+| `ai/training-blocked` | The training crawlers that are blocked. A note: this may be deliberate |
+| `ai/no-robots`, `ai/no-llms-txt` | The site has no `robots.txt`, or no `llms.txt` |
+| `ai/content-signal` | The Content-Signal line found in `robots.txt`, or what is wrong with it |
+| `ai/nosnippet` | A page carries `nosnippet` or `max-snippet:0`, so Google will not quote it |
+| `ai/no-answer-passage` | No paragraph states the location's street and city in a sentence |
+
+See [ai-search.md](ai-search.md) for what each one means in practice.
 
 ## Dates
 

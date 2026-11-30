@@ -1,6 +1,8 @@
 ---
 import "../styles/site.css";
+import { hasMarkdown, markdownPath } from "../../engine/answer";
 import { absolute, pageSchema } from "../../engine/jsonld";
+import { profileLabel } from "../../engine/text";
 import { breadcrumbs, navLinks } from "../../engine/links";
 import type { PlannedPage } from "../../engine/types";
 import { brand, site } from "../lib/view";
@@ -24,6 +26,7 @@ const schema = JSON.stringify(pageSchema(site, page)).replace(/</g, "\\u003c");
     <meta name="description" content={page.description} />
     <link rel="canonical" href={canonical} />
     {!page.index && <meta name="robots" content="noindex, follow" />}
+    {hasMarkdown(site, page) && <link rel="alternate" type="text/markdown" href={absolute(site, markdownPath(page))} />}
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content={brand.name} />
     <meta property="og:title" content={page.title} />
@@ -64,6 +67,9 @@ const schema = JSON.stringify(pageSchema(site, page)).replace(/</g, "\\u003c");
               {nav.footer.map((item) => <li><a href={item.path}>{item.name}</a></li>)}
             </ul>
           </>
+        )}
+        {brand.sameAs.length > 0 && (
+          <p class="small">Elsewhere: {brand.sameAs.map((url, index) => <>{index > 0 && ", "}<a href={url} rel="noopener me">{profileLabel(url)}</a></>)}</p>
         )}
         <p class="small">{brand.legalName ?? brand.name}{brand.email && <> · <a href={`mailto:${brand.email}`}>{brand.email}</a></>}</p>
       </div>

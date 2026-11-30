@@ -79,6 +79,35 @@ export interface Config {
      */
     locationUrl: string;
   };
+  /** AI search: what the site tells AI crawlers and what it offers them. See docs/ai-search.md. */
+  ai: {
+    /**
+     * "disallow" adds robots.txt rules that turn away crawlers collecting text to train
+     * models. Crawlers that power AI search and assistants are never blocked by this.
+     */
+    training: "allow" | "disallow";
+    /**
+     * A Content-Signal line for robots.txt (contentsignals.org), stating what fetched
+     * content may be used for. Example: "search=yes, ai-input=yes, ai-train=no". Empty writes none.
+     */
+    contentSignal: string;
+    /** Write a Markdown copy of each indexable location page, and llms-full.txt. */
+    markdown: boolean;
+  };
+  /** AI answer check: `mlseo answers`. */
+  answers: {
+    /** Which assistants to ask. Each needs its own key in .env. */
+    engines: ("openai" | "perplexity" | "gemini")[];
+    /**
+     * The questions, as a customer would ask them. Tokens: {category}, {service} (the first
+     * service the location offers), {area} (neighbourhood and city), {city}, {region}.
+     */
+    prompts: string[];
+    /** How many times each question is asked. Answers vary, so more runs give a steadier share. */
+    runs: number;
+    /** Model per engine. Change these when a provider retires one. */
+    models: { openai: string; perplexity: string; gemini: string };
+  };
   /** Title, heading and description patterns. Tokens in {braces} are filled per page. */
   templates: {
     home: PageTemplate;
@@ -125,6 +154,13 @@ export const defaults: Config = {
   listings: { websiteParams: "", minRating: 4.0 },
   grid: { provider: "places", size: 5, spacingKm: 1.5, keywords: [], language: "en" },
   live: { locationUrl: "" },
+  ai: { training: "allow", contentSignal: "", markdown: true },
+  answers: {
+    engines: ["openai"],
+    prompts: ["Which {category} would you recommend in {area}?", "Where can I get {service} in {area}?"],
+    runs: 1,
+    models: { openai: "gpt-6-luna", perplexity: "perplexity/sonar", gemini: "gemini-3.5-flash-lite" },
+  },
   templates: {
     home: {
       title: "{brand} | {tagline}",

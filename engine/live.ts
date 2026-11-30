@@ -5,6 +5,7 @@
 // find where the live pages, and their structured data, have drifted from those facts.
 
 import { parse } from "node-html-parser";
+import { robotsFindings } from "./aiCrawlers";
 import type { Fetch } from "./adapters/searchConsole";
 import { schemaNodes } from "./audit";
 import { haversineKm } from "./geo";
@@ -64,7 +65,7 @@ export function hoursFromSchema(node: Record<string, unknown>): HoursInterval[] 
 const hoursKey = (hours: HoursInterval[]) => hours.map((h) => `${h.day} ${h.opens}-${h.closes}`);
 
 /** Compare one fetched page with the location's row. */
-export function auditLivePage(ctx: LinkContext, location: Location, url: string, status: number, html: string): Finding[] {
+export function auditLivePage(ctx: LinkContext, location: Location, url: string, status: number, html: string, xRobotsTag = ""): Finding[] {
   const findings: Finding[] = [];
   const where = `${location.id} ${url}`;
   const add = (code: string, severity: Finding["severity"], message: string, fix?: string) => findings.push({ code, severity, where, message, ...(fix ? { fix } : {}) });
@@ -85,13 +86,24 @@ export function auditLivePage(ctx: LinkContext, location: Location, url: string,
   if (!phoneForms(location.phone).some((form) => pageDigits.includes(form))) add("live/fact-not-visible", "error", `The phone number ${displayPhone(location.phone)} is not on the page.`, "Either the page shows a different number or none. Find out which number is right.");
 
   // What the page tells search engines about itself.
-  const robots = root.querySelector('meta[name="robots"]')?.getAttribute("content") ?? "";
+  const robots = [root.querySelector('meta[name="robots"]')?.getAttribute("content") ?? "", xRobotsTag].join(", ");
   const planned = ctx.pageById.get(ids.location(location.id));
   if (/noindex/i.test(robots) && planned?.index) add("live/noindex", "warning", "The page carries noindex, so it cannot appear in search.", "Remove the noindex unless the page is meant to be hidden.");
   const canonical = root.querySelector('link[rel="canonical"]')?.getAttribute("href");
   const samePage = (a: string, b: string) => a.split(/[?#]/)[0]!.replace(/\/+$/, "").toLowerCase() === b.split(/[?#]/)[0]!.replace(/\/+$/, "").toLowerCase();
   if (!canonical) add("live/canonical", "warning", "The page has no canonical link.");
   else if (!samePage(canonical, url)) add("live/canonical", "warning", `The canonical points to ${canonical}, a different page.`, "A location page should name itself as canonical.");
+  // What the page lets AI search do with it.
+  if (/\bnosnippet\b|max-snippet\s*:\s*0\b/i.test(robots) && planned?.index) {
+    add("ai/nosnippet", "warning", "The page carries nosnippet or max-snippet:0. Google will not quote it in search results, AI Overviews or AI Mode.", "Remove the directive unless the page is meant to stay out of answers.");
+  }
+  const sentence = body.querySelectorAll("p").some((p) => {
+    const words = loose(p.text);
+    return p.text.trim().split(/\s+/).length >= 12 && words.includes(loose(location.street)) && words.includes(loose(location.city));
+  });
+  if (!sentence) {
+    add("ai/no-answer-passage", "info", "No paragraph on the page says where this location is in a sentence. Assistants quote sentences, and an address block alone gives them nothing to quote.", "Add a short paragraph with the name, address, hours and phone. The get_location tool returns one as `answer`, written from the data.");
+  }
   const h1 = root.querySelectorAll("h1").length;
   if (h1 !== 1) add("live/h1-count", "warning", `The page has ${h1} h1 headings; it should have one.`);
 
@@ -141,7 +153,39 @@ export function auditLivePage(ctx: LinkContext, location: Location, url: string,
   return findings;
 }
 
-export async function fetchPage(fetcher: Fetch, url: string): Promise<{ status: number; html: string }> {
+export async function fetchPage(fetcher: Fetch, url: string): Promise<{ status: number; html: string; xRobotsTag: string }> {
   const response = await fetcher(url, { headers: { "user-agent": "multi-location-seo live audit", accept: "text/html" } });
-  return { status: response.status, html: response.ok ? await response.text() : "" };
+  return { status: response.status, html: response.ok ? await response.text() : "", xRobotsTag: response.headers?.get("x-robots-tag") ?? "" };
+}
+
+/** A text file at the site root, or null when it is not there. */
+export async function fetchText(fetcher: Fetch, url: string): Promise<string | null> {
+  try {
+    const response = await fetcher(url, { headers: { "user-agent": "multi-location-seo live audit", accept: "text/plain" } });
+    if (!response.ok) return null;
+    const text = await response.text();
+    // Some sites answer every unknown address with their HTML home page.
+    return /^\s*<(!doctype|html)/i.test(text) ? null : text;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks that apply to the whole live site rather than one page: which AI crawlers
+ * robots.txt lets reach the location pages, and whether there is an llms.txt.
+ */
+export function auditLiveSite(origin: string, pageUrls: string[], robotsText: string | null, llmsText: string | null): Finding[] {
+  const paths = pageUrls.map((url) => {
+    try {
+      return new URL(url).pathname;
+    } catch {
+      return "/";
+    }
+  });
+  const findings = robotsFindings(robotsText, paths, `${origin}/robots.txt`);
+  if (llmsText === null) {
+    findings.push({ code: "ai/no-llms-txt", severity: "info", where: `${origin}/llms.txt`, message: "There is no llms.txt. It is an optional plain-text map of the site for language models.", fix: "`npm run build` writes one from the data in dist/llms.txt; it can be uploaded to the root of any site." });
+  }
+  return findings;
 }

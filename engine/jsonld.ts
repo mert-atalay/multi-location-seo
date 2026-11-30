@@ -11,6 +11,7 @@ import {
   servicesAt,
   type LinkContext,
 } from "./links";
+import { locationAnswer } from "./answer";
 import type { Location, PlannedPage } from "./types";
 
 const CURRENCY: Record<string, string> = { CA: "CAD", US: "USD", GB: "GBP", AU: "AUD", NZ: "NZD", IE: "EUR", DE: "EUR", FR: "EUR", NL: "EUR", ES: "EUR", IT: "EUR" };
@@ -49,7 +50,8 @@ function organization(ctx: LinkContext, full: boolean): object {
     ...(full && brand.legalName ? { legalName: brand.legalName } : {}),
     ...(full ? { description: brand.description } : {}),
     ...(full && brand.email ? { email: brand.email } : {}),
-    ...(full && brand.sameAs.length > 0 ? { sameAs: brand.sameAs } : {}),
+    // The brand's other profiles are in the footer of every page, so they are stated on every page.
+    ...(brand.sameAs.length > 0 ? { sameAs: brand.sameAs } : {}),
   };
 }
 
@@ -94,6 +96,7 @@ function localBusiness(ctx: LinkContext, page: PlannedPage, location: Location):
     "@type": brand.schemaType,
     "@id": locationId(ctx, page),
     name: displayName(ctx, location),
+    description: locationAnswer(ctx, location),
     url: absolute(ctx, page.path),
     telephone: location.phone,
     ...(location.email ? { email: location.email } : {}),
@@ -109,6 +112,7 @@ function localBusiness(ctx: LinkContext, page: PlannedPage, location: Location):
     },
     geo: { "@type": "GeoCoordinates", latitude: location.lat, longitude: location.lng },
     hasMap: mapUrl(ctx, location),
+    ...(location.profiles.length > 0 ? { sameAs: location.profiles } : {}),
     // Hours are only stated for a location that is open to the public right now.
     ...(location.status === "open" && location.hours.length > 0 ? { openingHoursSpecification: hoursSchema(location.hours) } : {}),
     ...(location.status === "open" && upcomingSpecialHours(location.specialHours, ctx.today).length > 0

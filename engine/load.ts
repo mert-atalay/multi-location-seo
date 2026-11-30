@@ -133,6 +133,9 @@ export function loadDataset(dir: string): { dataset: Dataset; findings: Finding[
   if (sameAs.some((url) => !/^https:\/\/[^\s]+$/.test(url))) problem("data/bad-link", "brand.json", 'Every entry in "sameAs" must be an https:// URL.');
   const safeLink = (key: string) => (text(key) !== "" && isLink(text(key)) ? text(key) : "");
 
+  if (existsSync(brandFile) && Array.isArray(brandRaw.sameAs) && sameAs.length === 0) {
+    problem("data/no-sameas", "brand.json", '"sameAs" is empty, so nothing ties the website to the brand\'s other profiles.', "List the brand's own pages elsewhere (social profiles, Wikipedia or Wikidata if it has one). `npm run mlseo entity` looks for a Wikidata entry.", "info");
+  }
   const brand: Brand = {
     name: text("name") || "Your brand",
     schemaType: text("schemaType") || "LocalBusiness",
@@ -236,6 +239,8 @@ export function loadDataset(dir: string): { dataset: Dataset; findings: Finding[
     if (get("announcement") && !get("announcement_expires")) {
       bad("data/missing-value", 'An announcement needs "announcement_expires", so it cannot outlive the event.', "Add the last day the announcement is true.");
     }
+    const profiles = get("profiles").split(/[;\s]+/).map((p) => p.trim()).filter(Boolean);
+    if (profiles.some((url) => !/^https:\/\/[^\s]+$/.test(url))) bad("data/bad-link", 'Every entry in "profiles" must be an https:// URL, separated by semicolons.');
     for (const key of ["photo", "booking_url"]) {
       if (get(key) && !isLink(get(key))) bad("data/bad-link", `"${key}" must start with / or https://.`);
     }
@@ -266,6 +271,7 @@ export function loadDataset(dir: string): { dataset: Dataset; findings: Finding[
       phone: phone!,
       hours,
       specialHours,
+      profiles,
       localIntro: get("local_intro"),
       verifiedOn: get("verified_on"),
       reviewBy: get("review_by"),
@@ -291,8 +297,19 @@ export function loadDataset(dir: string): { dataset: Dataset; findings: Finding[
   const live = locations.filter((l) => l.status !== "closed");
   const byPhone = new Map<string, Location>();
   const byAddress = new Map<string, Location>();
+  const byProfile = new Map<string, Location>();
+  const profileKey = (url: string) => url.replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
   for (const location of live) {
     const where = `${locationTable.file} row ${location.row} (${location.id})`;
+    for (const url of location.profiles) {
+      const other = byProfile.get(profileKey(url));
+      if (other && other.id !== location.id) {
+        problem("data/duplicate-profile", where, `The profile ${url} is also on ${other.id}.`, "Each location needs its own profile on a platform. A page for the whole brand belongs in sameAs in brand.json.", "warning");
+      } else byProfile.set(profileKey(url), location);
+      if (brand.sameAs.some((same) => profileKey(same) === profileKey(url))) {
+        problem("data/duplicate-profile", where, `The profile ${url} is the brand's own page from brand.json.`, "Put only this location's own page here.", "warning");
+      }
+    }
     const samePhone = byPhone.get(location.phone);
     if (samePhone) {
       problem("data/duplicate-phone", where, `Same phone number as ${samePhone.id}.`, "Each location needs its own number, or search engines may merge the listings.", "warning");

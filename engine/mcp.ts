@@ -9,6 +9,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { Fetch } from "./adapters/searchConsole";
+import { locationAnswer } from "./answer";
 import { formatDistance } from "./geo";
 import { SHOWN_SPECIAL_DAYS, specialDayText, upcomingSpecialHours, weekTable } from "./hours";
 import { absolute, currencyFor, displayName, mapUrl, pageSchema } from "./jsonld";
@@ -55,7 +56,10 @@ export function locationFacts(site: Site, location: Location): Record<string, un
     hours: weekTable(location.hours, format).map((day) => ({ day: day.name, hours: day.text })),
     holidayHours: upcomingSpecialHours(location.specialHours, site.today, SHOWN_SPECIAL_DAYS).map((day) => ({ date: day.date, hours: specialDayText(day, format) })),
     ...(activeAnnouncement(location, site.today) ? { announcement: activeAnnouncement(location, site.today) } : {}),
+    // The facts above as sentences. Use it as written when a page needs a paragraph that states them.
+    answer: locationAnswer(site, location),
     localText: location.localIntro,
+    ...(location.profiles.length > 0 ? { profilesElsewhere: location.profiles } : {}),
     ...(location.directions ? { directions: location.directions } : {}),
     ...(location.parking ? { parking: location.parking } : {}),
     services: servicesAt(site, location.id).map((entry) => ({
@@ -92,7 +96,7 @@ export function locationFacts(site: Site, location: Location): Record<string, un
 }
 
 export function createServer(getSite: () => Site, fetcher: Fetch): McpServer {
-  const server = new McpServer({ name: "multi-location-seo", version: "0.2.0" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "multi-location-seo", version: "0.3.0" }, { instructions: INSTRUCTIONS });
 
   server.registerTool(
     "check",

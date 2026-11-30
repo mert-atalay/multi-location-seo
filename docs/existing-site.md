@@ -38,6 +38,8 @@ The command exits with an error status when a page disagrees with the data, so i
 
 It only reads. It sends one request per location and identifies itself as `multi-location-seo live audit`.
 
+The same run reads the site's `robots.txt` and `llms.txt` once and reports on AI search: crawlers that cannot reach the location pages, pages marked `nosnippet`, and pages with no sentence an assistant could quote. Those findings start with `ai/` and are explained in [ai-search.md](ai-search.md#on-an-existing-website).
+
 ## 3. Fix what it finds
 
 For each difference, first find out which side is right. If the page is right, correct the row. If the row is right, correct the page, in whichever way you normally edit your site.
