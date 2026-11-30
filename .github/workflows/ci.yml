@@ -24,7 +24,9 @@ jobs:
       - name: Check the committed example reports are current
         run: |
           npm run grid -- --demo
+          npm run answers -- --demo
           cp reports/check.md docs/example-check.md
           cp reports/audit.md docs/example-audit.md
           cp reports/grid.md docs/example-grid.md
-          git diff --exit-code docs/example-check.md docs/example-audit.md docs/example-grid.md
+          cp reports/answers.md docs/example-answers.md
+          git diff --exit-code docs/example-check.md docs/example-audit.md docs/example-grid.md docs/example-answers.md

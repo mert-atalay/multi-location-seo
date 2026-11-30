@@ -90,6 +90,8 @@ export interface Location {
   /** Google Maps place id, used by the listing check and the map link. */
   placeId?: string;
   bookingUrl?: string;
+  /** This location's own pages on other platforms: Apple Maps, Bing, Yelp, Facebook and so on. */
+  profiles: string[];
   announcement?: string;
   /** ISO date. The announcement is dropped from the page after this day. */
   announcementExpires?: string;

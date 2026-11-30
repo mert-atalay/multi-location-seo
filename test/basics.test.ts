@@ -25,7 +25,7 @@ test("hours: ranges, lists, closed days and two intervals in a day", () => {
   assert.equal(weekTable(hours, "12h")[6]!.text, "Closed");
   assert.equal(weekTable(hours, "12h")[0]!.text, "9 am to 6 pm");
   const split = parseHours("Mo,We 08:00-12:00; Mo,We 13:00-17:30");
-  assert.equal(weekTable(split, "24h")[0]!.text, "08:00 to 12:00, 13:00 to 17:30");
+  assert.equal(weekTable(split, "24h")[0]!.text, "08:00 to 12:00 and 13:00 to 17:30");
 });
 
 test("hours: a range may wrap around the week", () => {

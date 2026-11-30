@@ -32,6 +32,7 @@ export function makeLocation(over: Partial<Location> = {}): Location {
     phone: `+1604555${String(1000 + n)}`,
     hours: parseHours("Mo-Fr 09:00-18:00"),
     specialHours: [],
+    profiles: [],
     localIntro: INTROS[n % INTROS.length]!,
     verifiedOn: "2026-11-01",
     reviewBy: "2027-05-01",

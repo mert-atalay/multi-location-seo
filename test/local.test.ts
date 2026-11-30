@@ -170,7 +170,7 @@ function liveFixture() {
   const location = makeLocation({ id: "a", slug: "harbour", name: "Harbour", street: "12 Dock Road", city: "Vancouver", postalCode: "V6K 2H4", phone: "+16045550142", lat: 49.2684, lng: -123.168, hours: parseHours("Mo-Fr 09:00-18:00; Sa 10:00-16:00") });
   const site = makeSite(makeDataset({ locations: [location] }), makeConfig((c) => { c.live.locationUrl = "https://www.testco.example/stores/{slug}/"; }));
   const url = liveUrl(site, location);
-  const html = (schema: object, visible = `12 Dock Road, Vancouver BC V6K 2H4. Call ${displayPhone(location.phone)}.`) =>
+  const html = (schema: object, visible = `Testco Harbour is a bike shop at 12 Dock Road, Vancouver BC V6K 2H4. Call ${displayPhone(location.phone)}.`) =>
     `<html><head><title>Testco Harbour</title><link rel="canonical" href="${url}"><script type="application/ld+json">${JSON.stringify(schema)}</script></head><body><h1>Testco Harbour</h1><p>${visible}</p></body></html>`;
   const goodSchema = {
     "@context": "https://schema.org",
@@ -207,11 +207,11 @@ test("live audit: drift on the page or in its markup is reported field by field"
   };
   const findings = auditLivePage(site, location, url, 200, html(drifted, "12 Dock Road, Vancouver. Call us.").replace(url, "https://www.testco.example/"));
   const codes = findings.map((f) => f.code).sort();
-  assert.deepEqual(codes, ["live/canonical", "live/fact-not-visible", "live/fact-not-visible", "live/schema-hours", "live/schema-mismatch", "live/schema-mismatch", "live/schema-mismatch"]);
+  assert.deepEqual(codes, ["ai/no-answer-passage", "live/canonical", "live/fact-not-visible", "live/fact-not-visible", "live/schema-hours", "live/schema-mismatch", "live/schema-mismatch", "live/schema-mismatch"]);
   assert.ok(findings.find((f) => f.code === "live/schema-hours")!.message.includes("Sa 10:00-16:00"));
   assert.deepEqual(auditLivePage(site, location, url, 404, "").map((f) => f.code), ["live/unreachable"]);
   const noSchema = auditLivePage(site, location, url, 200, `<html><head><link rel="canonical" href="${url}"></head><body><h1>x</h1>12 Dock Road V6K 2H4 604-555-0142</body></html>`);
-  assert.deepEqual(noSchema.map((f) => f.code), ["live/schema-missing"]);
+  assert.deepEqual(noSchema.map((f) => f.code), ["ai/no-answer-passage", "live/schema-missing"]);
 });
 
 // ---- MCP server --------------------------------------------------------------

@@ -15,16 +15,21 @@ import {
   matchListings,
   type SyncField,
 } from "../engine/adapters/businessProfile";
+import { geminiEngine, openAiEngine, perplexityEngine } from "../engine/adapters/answerEngines";
 import { dataForSeoProvider, placesProvider } from "../engine/adapters/gridProviders";
 import { changedUrls, submitIndexNow } from "../engine/adapters/indexnow";
 import { compareListing, fetchPlace, networkFindings, type ListingHealth } from "../engine/adapters/places";
+import { findEntities } from "../engine/adapters/wikidata";
+import { AI_CRAWLERS, access, parseRobots } from "../engine/aiCrawlers";
+import { auditMarkdown } from "../engine/answer";
+import { answersMarkdown, askAbout, historyUpdate, promptsFor, share, syntheticEngine, type AnswerEngine, type AnswerHistory, type AnswerResult, type AnswerRun } from "../engine/answers";
 import { accessToken, indexChanges, inspectUrl, pickUrls, type Fetch, type IndexHistory, type IndexStatus } from "../engine/adapters/searchConsole";
 import { auditBuild, readBuild } from "../engine/audit";
 import { FAQ_COLUMNS, LOCATION_COLUMNS, OFFERING_COLUMNS, SERVICE_COLUMNS } from "../engine/columns";
 import { toCsv } from "../engine/csv";
 import { gridHtml, gridMarkdown, historyKey, runGrid, sisterMap, summarize, syntheticProvider, type GridHistory, type GridProvider, type GridRun } from "../engine/grid";
 import { absolute } from "../engine/jsonld";
-import { auditLivePage, fetchPage, liveUrl } from "../engine/live";
+import { auditLivePage, auditLiveSite, fetchPage, fetchText, liveUrl } from "../engine/live";
 import { resolveDataDir } from "../engine/load";
 import { sitemapEntries } from "../engine/output";
 import { liveLocations, paths } from "../engine/plan";
@@ -101,6 +106,17 @@ function audit(): boolean {
     .map((file) => readFileSync(file, "utf8"))
     .join("\n");
   const result = auditBuild(site, built, sitemapXml);
+  result.findings.push(...auditMarkdown(site, (path) => (existsSync(join(dist, path)) ? readFileSync(join(dist, path), "utf8") : null)));
+  const robotsFile = join(dist, "robots.txt");
+  if (existsSync(robotsFile)) {
+    // The kit writes robots.txt itself, so a search crawler shut out here is a bug or a hand edit.
+    const robots = parseRobots(readFileSync(robotsFile, "utf8"));
+    const indexable = site.pages.filter((p) => p.index).map((p) => p.path);
+    for (const crawler of AI_CRAWLERS.filter((c) => c.use !== "training")) {
+      const blocked = indexable.find((path) => !access(robots, crawler.token, path).allowed);
+      if (blocked) result.findings.push({ code: "built/robots-blocks-search", severity: "error", where: "/robots.txt", message: `robots.txt blocks ${crawler.token} from ${blocked}. ${crawler.product} depends on it.` });
+    }
+  }
   write(reportsDir, "audit.md", auditReport(site, result.findings, result.pagesChecked, result.linksChecked));
   const text = consoleSummary(result.findings);
   if (text) console.log(text + "\n");
@@ -257,12 +273,14 @@ async function live(): Promise<void> {
   const only = option("location");
   const findings: Finding[] = [];
   let checked = 0;
+  const urls: string[] = [];
   for (const location of liveLocations(site.dataset)) {
     if (location.status === "coming-soon" || (only && location.id !== only)) continue;
     const url = liveUrl(site, location);
+    urls.push(url);
     try {
       const page = await fetchPage(fetcher, url);
-      findings.push(...auditLivePage(site, location, url, page.status, page.html));
+      findings.push(...auditLivePage(site, location, url, page.status, page.html, page.xRobotsTag));
     } catch (error) {
       findings.push({ code: "live/unreachable", severity: "error", where: `${location.id} ${url}`, message: `The page could not be fetched: ${(error as Error).message}` });
     }
@@ -271,6 +289,14 @@ async function live(): Promise<void> {
   }
   process.stdout.write("\n");
   const clean = checked - new Set(findings.filter((f) => f.severity !== "info").map((f) => f.where)).size;
+  const byOrigin = new Map<string, string[]>();
+  for (const url of urls) {
+    const origin = new URL(url).origin;
+    byOrigin.set(origin, [...(byOrigin.get(origin) ?? []), url]);
+  }
+  for (const [origin, pages] of byOrigin) {
+    findings.push(...auditLiveSite(origin, pages, await fetchText(fetcher, `${origin}/robots.txt`), await fetchText(fetcher, `${origin}/llms.txt`)));
+  }
   write(reportsDir, "live.md", `# Live site audit\n\n${checked} location pages fetched and compared with the data. ${clean} agree with it.\n\n${findingsMarkdown(findings)}`);
   const text = consoleSummary(findings);
   if (text) console.log(text + "\n");
@@ -349,6 +375,121 @@ async function grid(): Promise<void> {
   if (demo) console.log("These ranks are synthetic example data. Remove --demo and add a key for real results.");
 }
 
+async function answers(): Promise<void> {
+  const site = loadSite();
+  const demo = flag("demo");
+  const cfg = site.config.answers;
+  const only = option("location");
+  const runs = Number(option("runs") ?? cfg.runs);
+  if (!Number.isInteger(runs) || runs < 1 || runs > 20) {
+    console.error("--runs must be a whole number from 1 to 20.");
+    process.exit(2);
+  }
+  const open = liveLocations(site.dataset).filter((l) => l.status === "open");
+  const targets = open.filter((l) => !only || l.id === only);
+  if (targets.length === 0) {
+    console.error(only ? `No open location has the id "${only}".` : "There are no open locations to ask about.");
+    process.exit(2);
+  }
+  const wanted = [...new Set((option("engine")?.split(",").map((e) => e.trim()).filter(Boolean) ?? cfg.engines) as string[])];
+  if (!demo && wanted.length === 0) {
+    console.error("No assistant chosen. List at least one under answers.engines in mlseo.config.ts, or pass --engine openai.");
+    process.exit(2);
+  }
+  for (const id of wanted) {
+    if (!["openai", "perplexity", "gemini"].includes(id)) {
+      console.error(`Unknown assistant "${id}". Use openai, perplexity or gemini.`);
+      process.exit(2);
+    }
+  }
+  const engineCount = demo ? 1 : wanted.length;
+  const plan = targets.map((location) => ({ location, prompts: promptsFor(site, location, cfg.prompts) }));
+  const questions = plan.reduce((sum, p) => sum + p.prompts.length, 0) * engineCount * runs;
+  if (questions === 0) {
+    console.error("No questions. Add them under answers.prompts in mlseo.config.ts.");
+    process.exit(2);
+  }
+  if (!demo) {
+    console.log(`${targets.length} locations, ${engineCount} assistant${engineCount === 1 ? "" : "s"}, ${runs} run${runs === 1 ? "" : "s"} per question = ${questions} billed questions.`);
+    if (flag("dry-run")) {
+      for (const p of plan.slice(0, 3)) for (const prompt of p.prompts) console.log(`  ${p.location.id}: ${prompt}`);
+      return;
+    }
+    if (questions > 40 && !flag("yes")) {
+      console.log("That is more than 40 questions. Run again with --yes to go ahead, or narrow it with --location or --engine.");
+      return;
+    }
+  }
+  // Keys are read only now, so --dry-run works before any key is set.
+  const engines: AnswerEngine[] = demo
+    ? [syntheticEngine(site, open)]
+    : wanted.map((id) => {
+        if (id === "openai") return openAiEngine(fetcher, need("OPENAI_API_KEY"), cfg.models.openai);
+        if (id === "perplexity") return perplexityEngine(fetcher, need("PERPLEXITY_API_KEY"), cfg.models.perplexity);
+        return geminiEngine(fetcher, need("GEMINI_API_KEY"), cfg.models.gemini);
+      });
+  const run: AnswerRun = { results: [], failures: [] };
+  let done = 0;
+  for (const { location, prompts } of plan) {
+    await askAbout(site, engines, location, open, liveUrl(site, location), prompts, runs, run, () => {
+      done++;
+      if (!demo) process.stdout.write(`\r${done} of ${questions} questions`);
+    });
+    if (run.stopped) break;
+  }
+  if (!demo) process.stdout.write("\n");
+  const results: AnswerResult[] = run.results;
+  const historyFile = join(stateDir, "answers.json");
+  const history = demo ? {} : readJson<AnswerHistory>(historyFile, {});
+  write(reportsDir, "answers.md", answersMarkdown(results, { brand: site.dataset.brand.name, date: site.today, synthetic: demo, runs, failures: run.failures, ...(run.stopped ? { stopped: run.stopped } : {}) }, history));
+  if (!demo) {
+    write(reportsDir, "answers.json", JSON.stringify({ results, failures: run.failures }, null, 2));
+    // Only a complete run of every location is kept as the figure later runs are compared with.
+    if (!only && !run.stopped && run.failures.length === 0) write(stateDir, "answers.json", JSON.stringify({ ...history, ...historyUpdate(results, site.today) }, null, 2));
+  }
+  if (run.failures.length > 0) {
+    console.log(`${run.failures.length} question${run.failures.length === 1 ? "" : "s"} got no answer: ${run.failures[0]!.error.slice(0, 200)}`);
+    process.exitCode = 1;
+  }
+  if (run.stopped) console.log("The run stopped early. The report holds the answers received before that.");
+  const s = share(results);
+  console.log(`${s.answers} answers read, the location was named in ${s.named}, a sister location instead in ${s.sister}  ->  reports/answers.md`);
+  if (demo) console.log("These answers are synthetic example data. Remove --demo and add a key to ask real assistants.");
+}
+
+async function entity(): Promise<void> {
+  const site = loadSite();
+  const { brand } = site.dataset;
+  const open = liveLocations(site.dataset).filter((l) => l.status === "open");
+  const withProfiles = open.filter((l) => l.profiles.length > 0);
+  const matches = await findEntities(fetcher, brand.name, site.config.site.locale.slice(0, 2));
+  const listed = (url: string) => brand.sameAs.some((same) => same.replace(/^http:/, "https:").replace(/\/+$/, "") === url.replace(/^http:/, "https:").replace(/\/+$/, ""));
+  const lines = [
+    "# Entity check",
+    "",
+    `Brand: ${brand.name}${brand.legalName ? ` (${brand.legalName})` : ""}`,
+    "",
+    "## Brand profiles in brand.json (sameAs)",
+    "",
+    brand.sameAs.length === 0 ? "None. Nothing ties the website to the brand's other profiles." : brand.sameAs.map((url) => `- ${url}`).join("\n"),
+    "",
+    "## Wikidata",
+    "",
+    matches.length === 0
+      ? `No entry is named "${brand.name}". Most local businesses have none, and that is normal. An entry is only worth creating when independent sources have written about the business.`
+      : "Entries with this name. Only add one to sameAs after you have opened it and confirmed it is your business.\n\n| Entry | Description | In sameAs |\n| --- | --- | --- |\n" +
+        matches.map((m) => `| [${m.label} (${m.id})](${m.url}) | ${m.description || ""} | ${listed(m.url) ? "yes" : "no"} |`).join("\n"),
+    "",
+    "## Location profiles",
+    "",
+    `${withProfiles.length} of ${open.length} open locations list their own profiles on other platforms in the \`profiles\` column.`,
+    ...(withProfiles.length < open.length ? ["", "Without any: " + open.filter((l) => l.profiles.length === 0).map((l) => l.id).join(", ")] : []),
+    "",
+  ];
+  write(reportsDir, "entity.md", lines.join("\n"));
+  console.log(`${brand.sameAs.length} brand profiles listed, ${matches.length} Wikidata entries with this name, ${withProfiles.length} of ${open.length} locations list their own profiles  ->  reports/entity.md`);
+}
+
 async function gbp(): Promise<void> {
   const sub = args[1] ?? "diff";
   const account = need("GBP_ACCOUNT");
@@ -415,7 +556,9 @@ Connected services (each needs keys in .env)
   index-status       Ask Google Search Console which pages are indexed    [--limit 200]
   indexnow           Tell Bing and other IndexNow engines what changed    [--all] [--dry-run]
   grid               Rank grid around each location for your search phrases  [--demo] [--location id] [--keyword "x"] [--dry-run] [--yes]
-  live               Compare your existing website's location pages with the data  [--location id]
+  answers            Ask AI assistants what a customer would ask near each location  [--demo] [--location id] [--engine openai,perplexity,gemini] [--runs 2] [--dry-run] [--yes]
+  entity             Look the brand up on Wikidata and list which locations have their own profiles (no key needed)
+  live               Compare your existing website's location pages with the data, and check AI crawler access  [--location id]
   listings           Compare each location with its public Google listing, with rating and review counts (read only)
   gbp diff           Show where Business Profile listings differ from the data
   gbp apply --yes    Push phone, website link and hours to the listings   [--only phone,website,hours,special-hours,address]
@@ -459,6 +602,10 @@ async function main(): Promise<void> {
       return grid();
     case "live":
       return live();
+    case "answers":
+      return answers();
+    case "entity":
+      return entity();
     case "gbp":
       return gbp();
     case "where":

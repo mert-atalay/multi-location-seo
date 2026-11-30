@@ -10,5 +10,8 @@
   "currency": "CAD",
   "bookingUrl": "https://book.northbound.example/",
   "bookingLabel": "Book a service",
-  "sameAs": []
+  "sameAs": [
+    "https://social.example/northboundcycle",
+    "https://video.example/@northboundcycle"
+  ]
 }
