@@ -14,9 +14,17 @@ import { ids } from "./plan";
 import { formatDate } from "./text";
 import type { Finding, Location, PlannedPage } from "./types";
 
-const article = (noun: string) => (/^[aeiou]/i.test(noun) ? "an" : "a");
-/** "Bike fitting" reads as "bike fitting" inside a sentence; an acronym such as "MRI scans" is left alone. */
-const midSentence = (name: string) => (/^[A-Z]{2,}\b/.test(name) ? name : name.charAt(0).toLowerCase() + name.slice(1));
+/** "a" or "an", by sound: "an MRI clinic", "a used car dealer", "an hourly car park". */
+export function article(noun: string): "a" | "an" {
+  const first = noun.trim().split(/[\s-]/)[0] ?? "";
+  // Initials are read letter by letter: "an HVAC contractor", "a UPS store".
+  if (/^[A-Z0-9]{2,}$/.test(first) || /^[A-Z]$/.test(first)) return /^[AEFHILMNORSX]/.test(first) ? "an" : "a";
+  const word = first.toLowerCase();
+  if (/^(hour|honest|heir|honou?r)/.test(word)) return "an";
+  if (/^(uni(?!n|m)|use|usu|uti|eu|ewe|one|once)/.test(word)) return "a";
+  return /^[aeiou]/.test(word) ? "an" : "a";
+}
+
 const joinList = (items: string[]) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 
 export function fullAddress(location: Location): string {
@@ -30,7 +38,9 @@ const NAMED_SERVICES = 5;
 export function locationAnswer(ctx: LinkContext, location: Location): string {
   const { brand } = ctx.dataset;
   const name = displayName(ctx, location);
-  const where = location.neighbourhood && location.neighbourhood !== location.city ? `, in the ${location.neighbourhood} area` : "";
+  // "The Junction" reads as "in the Junction area"; a neighbourhood that only repeats the city adds nothing.
+  const area = (location.neighbourhood ?? "").trim().replace(/^the\s+/i, "");
+  const where = area && area.toLowerCase() !== location.city.trim().toLowerCase() ? `, in the ${area} area` : "";
   const sentences = [`${name} is ${article(brand.category)} ${brand.category} at ${fullAddress(location)}${where}.`];
   if (location.status === "open") {
     const hours = hoursSummary(location.hours, ctx.config.site.hourFormat);
@@ -40,11 +50,12 @@ export function locationAnswer(ctx: LinkContext, location: Location): string {
   } else if (location.status === "temporarily-closed") {
     sentences.push("It is temporarily closed.");
   }
-  const services = servicesAt(ctx, location.id).map((entry) => midSentence(entry.service.name));
+  // Service names are kept exactly as written: lower-casing would break "A/C repair" or a product name.
+  const services = servicesAt(ctx, location.id).map((entry) => entry.service.name);
   if (services.length > 0) {
     const named = services.slice(0, NAMED_SERVICES);
     const rest = services.length - named.length;
-    sentences.push(`Services at this location include ${joinList(named)}${rest > 0 ? `, with ${rest} more listed below` : ""}.`);
+    sentences.push(`Services at this location: ${rest > 0 ? `${named.join(", ")} and ${rest} more` : joinList(named)}.`);
   }
   sentences.push(`The phone number is ${displayPhone(location.phone)}.`);
   return sentences.join(" ");
@@ -60,12 +71,17 @@ export function hasMarkdown(ctx: LinkContext, page: PlannedPage): boolean {
   return ctx.config.ai.markdown && page.family === "location" && page.index;
 }
 
+/** Free text from the data, made safe to sit in a Markdown file: no line can turn into a heading, rule or list. */
+const mdText = (value: string) => value.split(/\r?\n/).map((line) => line.replace(/^(\s*)([#>+*-]|\d+\.)(?=\s|$)/, "$1\\$2").replace(/^\s*(-{3,}|={3,})\s*$/, "\\$1")).join("\n");
+/** A value used inside a heading or a link label. */
+const mdInline = (value: string) => value.replace(/\s+/g, " ").replace(/([\[\]])/g, "\\$1").trim();
+
 /** One location page as Markdown, for assistants that read text rather than HTML. */
 export function locationMarkdown(ctx: LinkContext, location: Location, page: PlannedPage): string {
   const format = ctx.config.site.hourFormat;
   const locale = ctx.config.site.locale;
   const currency = currencyFor(ctx, location);
-  const lines = [`# ${displayName(ctx, location)}`, "", locationAnswer(ctx, location), ""];
+  const lines = [`# ${mdInline(displayName(ctx, location))}`, "", locationAnswer(ctx, location), ""];
   lines.push(`- Address: ${fullAddress(location)}`);
   lines.push(`- Phone: ${displayPhone(location.phone)}`);
   if (location.email) lines.push(`- Email: ${location.email}`);
@@ -83,7 +99,7 @@ export function locationMarkdown(ctx: LinkContext, location: Location, page: Pla
       lines.push("");
     }
   }
-  lines.push("## About this location", "", location.localIntro, "");
+  lines.push("## About this location", "", mdText(location.localIntro), "");
   const services = servicesAt(ctx, location.id);
   if (services.length > 0) {
     lines.push("## Services", "");
@@ -92,19 +108,22 @@ export function locationMarkdown(ctx: LinkContext, location: Location, page: Pla
         offering.priceFrom !== undefined && currency
           ? `, from ${new Intl.NumberFormat(locale, { style: "currency", currency, minimumFractionDigits: Number.isInteger(offering.priceFrom) ? 0 : 2, maximumFractionDigits: 2 }).format(offering.priceFrom)}`
           : "";
-      lines.push(`- [${service.name}](${absolute(ctx, target.path)})${price}: ${service.summary}`);
+      // A held page is never offered to a crawler, so the link falls back to the service's own page, or to none.
+      const linked = target.index ? target : servicePages(ctx).find((s) => s.service.id === service.id && s.page.index)?.page;
+      const label = mdInline(service.name);
+      lines.push(`- ${linked ? `[${label}](${absolute(ctx, linked.path)})` : label}${price}: ${mdInline(service.summary)}`);
     }
     lines.push("");
   }
   if (location.directions || location.parking) {
     lines.push("## Getting here", "");
-    if (location.directions) lines.push(location.directions, "");
-    if (location.parking) lines.push(location.parking, "");
+    if (location.directions) lines.push(mdText(location.directions), "");
+    if (location.parking) lines.push(mdText(location.parking), "");
   }
   const faqs = faqsFor(ctx, page);
   if (faqs.length > 0) {
     lines.push("## Questions", "");
-    for (const faq of faqs) lines.push(`### ${faq.question}`, "", faq.answer, "");
+    for (const faq of faqs) lines.push(`### ${mdInline(faq.question)}`, "", mdText(faq.answer), "");
   }
   if (location.profiles.length > 0) {
     lines.push("## Other profiles", "");
@@ -134,7 +153,7 @@ export function llmsFullTxt(ctx: LinkContext): string {
   const services = servicePages(ctx).filter((s) => s.page.index);
   if (services.length > 0) {
     lines.push("## Services", "");
-    for (const { service, page } of services) lines.push(`### ${service.name}`, "", service.description, "", `Page: ${absolute(ctx, page.path)}`, "");
+    for (const { service, page } of services) lines.push(`### ${mdInline(service.name)}`, "", mdText(service.description), "", `Page: ${absolute(ctx, page.path)}`, "");
   }
   for (const group of regionGroups(ctx)) {
     for (const { location, page } of group.locations) {

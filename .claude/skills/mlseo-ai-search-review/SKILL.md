@@ -15,6 +15,7 @@ Work through the three questions in order. Each one is pointless until the one b
 | Finding | What to tell the user |
 | --- | --- |
 | `ai/crawler-blocked` | Name the crawler and the product that depends on it. Ask whether the block is deliberate before suggesting its removal |
+| `ai/robots-unreadable` | `robots.txt` itself is failing. This comes before everything else: Google treats a `robots.txt` that keeps failing as a block on the whole site |
 | `ai/training-blocked` | A choice about training data. It does not affect AI search. Do not suggest changing it |
 | `ai/nosnippet` | Google will not quote the page in AI Overviews or AI Mode. Ask whether that is intended |
 | `live/fact-not-visible` on a page that looks right in a browser | The fact is added by JavaScript, which most AI crawlers do not run |

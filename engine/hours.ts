@@ -107,7 +107,7 @@ export function weekTable(hours: HoursInterval[], format: "12h" | "24h"): DayHou
     const text =
       intervals.length === 0
         ? "Closed"
-        : intervals.map((i) => `${formatTime(i.opens, format)} to ${formatTime(i.closes, format)}`).join(", ");
+        : intervals.map((i) => (i.opens === "00:00" && i.closes === "24:00" ? "24 hours" : `${formatTime(i.opens, format)} to ${formatTime(i.closes, format)}`)).join(" and ");
     return { day, name: DAY_NAME[day], intervals, text };
   });
 }

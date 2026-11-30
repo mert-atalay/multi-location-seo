@@ -19,7 +19,7 @@ AI companies run three kinds of crawler, and blocking one kind is not the same a
 | Kind | What it does | If you block it |
 | --- | --- | --- |
 | Search | Builds the index the assistant searches | Your pages cannot be found or cited by that assistant |
-| User | Fetches one page because a person asked about it | The assistant cannot open the page for that person. Operators say these fetches may not follow `robots.txt` |
+| User | Fetches one page because a person asked about it | The assistant cannot open the page for that person. OpenAI and Perplexity say theirs may not follow `robots.txt`, since a person started the request |
 | Training | Collects text to train models | Nothing changes in AI search. This is a choice about training data |
 
 The crawlers the kit knows, each checked against its operator's own documentation in November 2026:
@@ -34,10 +34,10 @@ The crawlers the kit knows, each checked against its operator's own documentatio
 | Apple | `Applebot` | | `Applebot-Extended` |
 | Meta | `meta-webindexer` | | `meta-externalagent` |
 | DuckDuckGo | | `DuckAssistBot` | |
-| Amazon | | | `Amazonbot` |
+| Amazon | `Amazonbot` | | |
 | Common Crawl | | | `CCBot` |
 
-`Google-Extended` and `Applebot-Extended` are not crawlers. They are names `robots.txt` can use to opt out of training while the normal crawler keeps working for search.
+`Google-Extended` and `Applebot-Extended` are not crawlers. They are names `robots.txt` can use to opt out of training while the normal crawler keeps working for search. Amazon uses one crawler for both answering and, it says, possibly training; it is listed under search so that turning training crawlers away never removes a site from Alexa.
 
 The list is in [`engine/aiCrawlers.ts`](../engine/aiCrawlers.ts). Names change, so check the operators' pages before a decision rests on it.
 
@@ -54,7 +54,7 @@ ai: {
 
 [Content Signals](https://contentsignals.org/) are a declaration, not a lock. The three keys are `search` (an index with links and short excerpts), `ai-input` (content given to a model to answer a question) and `ai-train`. A business that wants to be recommended by assistants wants `ai-input=yes`.
 
-**What the kit checks.** The build audit fails if the generated `robots.txt` shuts out any search or user crawler (`built/robots-blocks-search`). `npm run mlseo live` reads the `robots.txt` of your existing site and reports each search or user crawler that cannot reach your location pages (`ai/crawler-blocked`). Blocked training crawlers are listed once as a note, because that may be deliberate.
+**What the kit checks.** The build audit fails if the built `robots.txt` keeps any search or user crawler from any indexable page (`built/robots-blocks-search`). `npm run mlseo live` reads the `robots.txt` of your existing site and reports each search or user crawler that cannot reach your location pages (`ai/crawler-blocked`). Blocked training crawlers are listed once as a note, because that may be deliberate.
 
 A common cause on older sites is a rule copied from a blog post years ago, or a security plugin or CDN setting that blocks "AI bots" as one group. Some of those blocks happen at the firewall and never appear in `robots.txt`; this check cannot see them. If an assistant's search never shows your pages and `robots.txt` is clean, ask whoever runs your CDN.
 
@@ -64,9 +64,9 @@ An address block and an hours table are easy for a person to scan. An assistant 
 
 So every location page states its facts once more as plain sentences, directly under the heading:
 
-> Northbound Cycle Kitsilano is a bike shop at 2186 Larkspur Street, Vancouver, BC V6K 2H4, in the Kitsilano area. It is open Monday to Friday 9 am to 7 pm, Saturday 9 am to 6 pm, Sunday 10 am to 5 pm. Services at this location include tune-ups and repairs, bike fitting and rentals. The phone number is (604) 555-0142.
+> Northbound Cycle Kitsilano is a bike shop at 2186 Larkspur Street, Vancouver, BC V6K 2H4, in the Kitsilano area. It is open Monday to Friday 9 am to 7 pm, Saturday 9 am to 6 pm, Sunday 10 am to 5 pm. Services at this location: Tune-ups and repairs, Bike fitting and Rentals. The phone number is (604) 555-0142.
 
-Nobody writes this. `locationAnswer` in [`engine/answer.ts`](../engine/answer.ts) builds it from the same row as the address box, so it cannot drift from it. It names the business in full, so it still makes sense when lifted out of the page. A location that is not open yet says when it opens; one that is temporarily closed says so and gives no hours.
+Nobody writes this. `locationAnswer` in [`engine/answer.ts`](../engine/answer.ts) builds it from the same row as the address box, so it cannot drift from it. It names the business in full, so it still makes sense when lifted out of the page. A location that is not open yet says when it opens; one that is temporarily closed says so and gives no hours. Service names appear exactly as you wrote them. The sentences are in English, like the rest of the templates; for another language, translate them in `locationAnswer`.
 
 The same text is the `description` in the location's structured data, the first paragraph of its Markdown copy, and the `answer` field the MCP server returns from `get_location`.
 
@@ -80,9 +80,9 @@ Assistants decide which business a page is about, and whether to trust it, partl
 
 **The brand's profiles** go in `sameAs` in `brand.json`: the official social profiles, and a Wikipedia or Wikidata page if one exists. They are linked in the footer of every page and stated in the organisation's structured data.
 
-**Each location's own profiles** go in the `profiles` column of `locations.csv`, separated by semicolons: its page on Apple Maps, Bing Places, Yelp, Facebook, or whichever directories matter in your trade. They appear on the location page under "Also on" and in that location's structured data as `sameAs`. The Google listing is already linked through `place_id`.
+**Each location's own profiles** go in the `profiles` column of `locations.csv`, separated by semicolons, each a full `https://` address: its page on Apple Maps, Bing Places, Yelp, Facebook, or whichever directories matter in your trade. They appear on the location page under "Also on" and in that location's structured data as `sameAs`. The Google listing is already linked through `place_id`.
 
-The check reports a profile used by two locations, and a brand page listed as a location's profile (`data/duplicate-profile`). Both tell a reader that two different places are the same place.
+The check reports a profile used by two locations, and a brand page listed as a location's profile (`data/duplicate-profile`). Both tell a reader that two different places are the same place. Two links that differ only in the part after `?` count as different, because Apple Maps, Bing and Facebook identify the place there.
 
 `npm run mlseo entity` needs no key. It looks the brand name up on Wikidata, shows whether any matching entry is in your `sameAs`, and counts how many locations list their own profiles. Most local businesses have no Wikidata entry and do not need one. Open a match and confirm it is your business before you add it.
 
@@ -90,7 +90,7 @@ The profiles matter for a second reason: they are often what the assistant read.
 
 ## Text copies for assistants
 
-The build writes three plain-text files for language models. All of them come from the page plan, so a page that is held back from search is left out of all three.
+The build writes three plain-text files for language models. All of them come from the page plan. A page that is held back from search gets no copy, is not listed, and is not linked from any of the three.
 
 | File | What it is |
 | --- | --- |
@@ -115,7 +115,7 @@ npm run answers -- --engine openai,perplexity --runs 3 --yes
 
 For every answer it records:
 
-- **Was this location named?** By its street, its phone number, or the brand with the location's name next to it.
+- **Was this location named?** By its phone number, by the brand together with its street, or by the brand with the location's name beside it. Spelling differences such as "St." for "Street" or a missing accent do not matter. A street with no mention of the brand does not count, because a rival in the same building has the same one.
 - **Was a sister location named instead?** In a city with three branches, the assistant may send someone asking about one area to a branch in another.
 - **Was the brand named with no location**, or not at all?
 - **Which websites did the answer use**, and was one of them your own site, or this location's own page?
@@ -136,6 +136,8 @@ The report, `reports/answers.md`, gives the share per assistant and per location
 
 **It costs money.** Each question is billed by the provider for the model and usually for the search. The command prints the number of questions first and stops above 40 unless you add `--yes`.
 
+**When a question fails.** A question that returns an error or an empty reply is listed in its own section of the report and is not counted as "not named". The answers already received are kept. After three failures in a row the run stops, so a wrong key or an outage is not paid for forty times. Only a complete run over every location is saved as the figure the next run is compared with.
+
 ## On an existing website
 
 If your pages live on WordPress or another system, `npm run mlseo live` covers the AI side for them too. Besides comparing each page with the data, it reports:
@@ -143,10 +145,11 @@ If your pages live on WordPress or another system, `npm run mlseo live` covers t
 | Code | What it means |
 | --- | --- |
 | `ai/crawler-blocked` | `robots.txt` keeps a search or user crawler away from the location pages |
+| `ai/robots-unreadable` | `robots.txt` answered with an error. Crawler access is unknown, and Google treats a `robots.txt` that keeps failing as a block on the whole site |
 | `ai/training-blocked` | Which training crawlers are blocked. A note, not a problem |
 | `ai/content-signal` | The Content-Signal line found, or what is wrong with it |
 | `ai/nosnippet` | A page carries `nosnippet` or `max-snippet:0`, in a tag or a response header. Google then will not quote it in AI Overviews or AI Mode either |
-| `ai/no-answer-passage` | No paragraph on the page states the location's street and city in a sentence |
+| `ai/no-answer-passage` | No paragraph or list item outside the footer states the location's street and city in a sentence |
 | `ai/no-llms-txt` | The site has no `llms.txt` |
 
 The audit reads the HTML the server sends, without running JavaScript, because that is what most AI crawlers do. If `live/fact-not-visible` fires for a page that looks correct in a browser, the address or phone is being added by JavaScript and those crawlers never see it.

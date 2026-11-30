@@ -14,7 +14,7 @@ import { phoneForms } from "./load";
 import { ids } from "./plan";
 import { absolute } from "./jsonld";
 import { servicesAt } from "./links";
-import { fill } from "./text";
+import { fill, findWords, matchWords } from "./text";
 import type { Location } from "./types";
 
 export interface AnswerSource {
@@ -46,23 +46,46 @@ export function promptsFor(ctx: LinkContext, location: Location, templates: stri
   return [...new Set(out)];
 }
 
-const loose = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const digits = (value: string) => value.replace(/\D/g, "");
 
-/** True when the text names this location: its street or phone, or the brand with the location's name close by. */
-export function namesLocation(text: string, brandName: string, location: Location): boolean {
-  const plain = ` ${loose(text)} `;
-  if (plain.includes(` ${loose(location.street)} `)) return true;
+/** How many other words may sit between the brand and the location's name: "Testco (the Harbour branch)". */
+const GAP = 3;
+
+function allPositions(haystack: string[], needle: string[]): number[] {
+  const out: number[] = [];
+  for (let at = findWords(haystack, needle); at >= 0; at = findWords(haystack, needle, at + 1)) out.push(at);
+  return out;
+}
+
+/**
+ * True when the text names this location: the brand together with the location's street,
+ * the location's phone number, or the brand with the location's name beside it in the
+ * same clause.
+ *
+ * `longerNames` are other locations' names that contain this one ("North Vancouver"
+ * contains "Vancouver"). Where one of those is written, it is not a mention of this location.
+ */
+export function namesLocation(text: string, brandName: string, location: Location, longerNames: string[] = []): boolean {
+  const brand = matchWords(brandName);
   const textDigits = digits(text);
-  if (phoneForms(location.phone).some((form) => form.length >= 10 && textDigits.includes(form))) return true;
-  const brand = loose(brandName);
-  const name = loose(location.name);
-  let from = plain.indexOf(` ${brand} `);
-  while (from >= 0) {
-    // Close by: "Testco Harbour", "Testco (Harbour location)", "the Harbour branch of Testco".
-    const window = plain.slice(Math.max(0, from - 30), from + brand.length + 32);
-    if (window.includes(` ${name} `)) return true;
-    from = plain.indexOf(` ${brand} `, from + 1);
+  if (phoneForms(location.phone).some((form) => form.length >= 8 && textDigits.includes(form))) return true;
+  const whole = matchWords(text);
+  const brandNamed = findWords(whole, brand) >= 0;
+  // A street alone is not enough: a rival in the same mall has the same one.
+  if (brandNamed && findWords(whole, matchWords(location.street)) >= 0) return true;
+  if (!brandNamed) return false;
+  const name = matchWords(location.name);
+  const longer = longerNames.map(matchWords).filter((other) => other.length > name.length && findWords(other, name) >= 0);
+  // Commas and full stops end a clause, so "Unlike Testco, Harbour Bikes is cheaper" is not a match.
+  for (const clause of text.split(/[.;!?\n,]+(?=\s|$)/)) {
+    const words = matchWords(clause);
+    const taken = new Set<number>();
+    for (const other of longer) for (const at of allPositions(words, other)) for (let i = 0; i < other.length; i++) taken.add(at + i);
+    const names = allPositions(words, name).filter((at) => !taken.has(at));
+    for (const at of allPositions(words, brand)) {
+      const brandEnd = at + brand.length;
+      if (names.some((n) => (n >= brandEnd && n - brandEnd <= GAP) || (n + name.length <= at && at - (n + name.length) <= GAP))) return true;
+    }
   }
   return false;
 }
@@ -115,27 +138,54 @@ function ownHosts(ctx: LinkContext): string[] {
   return [...new Set(hosts)];
 }
 
-const samePage = (a: string, b: string) => a.split(/[?#]/)[0]!.replace(/\/+$/, "").toLowerCase() === b.split(/[?#]/)[0]!.replace(/\/+$/, "").toLowerCase();
+/** Same page whatever the scheme, "www." or tracking parameters. */
+const pageKey = (url: string) => url.split(/[?#]/)[0]!.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/+$/, "").toLowerCase();
+const samePage = (a: string, b: string) => pageKey(a) === pageKey(b);
 
 /** Read one answer against the data. `pageUrl` is where this location's page is. */
 export function evaluateAnswer(ctx: LinkContext, location: Location, others: Location[], pageUrl: string, answer: EngineAnswer): Pick<AnswerResult, "mention" | "sisters" | "ownSiteCited" | "ownPageCited" | "hosts" | "excerpt"> {
   const brand = ctx.dataset.brand.name;
-  const named = namesLocation(answer.text, brand, location);
-  const sisters = others.filter((other) => other.id !== location.id && namesLocation(answer.text, brand, other)).map((other) => other.id);
-  const brandNamed = ` ${loose(answer.text)} `.includes(` ${loose(brand)} `);
+  const rest = others.filter((other) => other.id !== location.id);
+  const names = (target: Location) => namesLocation(answer.text, brand, target, [location, ...rest].filter((l) => l.id !== target.id).map((l) => l.name));
+  const named = names(location);
+  const sisters = rest.filter(names).map((other) => other.id);
+  const brandNamed = findWords(matchWords(answer.text), matchWords(brand)) >= 0;
   const hosts = [...new Set(answer.sources.map(sourceHost).filter(Boolean))];
   const own = ownHosts(ctx);
   return {
     mention: named ? "location" : sisters.length > 0 ? "sister" : brandNamed ? "brand" : "none",
     sisters,
-    ownSiteCited: hosts.some((host) => own.some((mine) => host === mine || host.endsWith(`.${mine}`))),
+    // The same site whether the answer cites www, a subdomain or the bare domain.
+    ownSiteCited: hosts.some((host) => own.some((mine) => host === mine || host.endsWith(`.${mine}`) || (host.includes(".") && mine.endsWith(`.${host}`)))),
     ownPageCited: answer.sources.some((source) => samePage(source.url, pageUrl)),
     hosts,
-    excerpt: answer.text.replace(/\s+/g, " ").trim().slice(0, 240),
+    // The excerpt goes into a report people and assistants read, so links, images and markup are flattened.
+    excerpt: answer.text.replace(/[\[\]<>`|*_#!]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240),
   };
 }
 
-/** Ask every question of every engine for one location. */
+export interface AnswerFailure {
+  locationId: string;
+  engine: string;
+  prompt: string;
+  error: string;
+}
+
+export interface AnswerRun {
+  results: AnswerResult[];
+  /** Questions that got no usable answer. They are reported, never counted as "not named". */
+  failures: AnswerFailure[];
+  /** Set when the run gave up, with the reason. */
+  stopped?: string;
+}
+
+/** After this many failed questions in a row the run stops, so a bad key or an outage is not paid for forty times. */
+const MAX_FAILURES_IN_A_ROW = 3;
+
+/**
+ * Ask every question of every engine for one location, adding to `run`. A question that
+ * fails is recorded and the run carries on, so answers already paid for are kept.
+ */
 export async function askAbout(
   ctx: LinkContext,
   engines: AnswerEngine[],
@@ -144,19 +194,28 @@ export async function askAbout(
   pageUrl: string,
   prompts: string[],
   runs: number,
+  run: AnswerRun = { results: [], failures: [] },
   onAnswer: () => void = () => {},
-): Promise<AnswerResult[]> {
-  const results: AnswerResult[] = [];
+): Promise<AnswerRun> {
+  let inARow = 0;
   for (const engine of engines) {
     for (const prompt of prompts) {
-      for (let run = 1; run <= runs; run++) {
-        const answer = await engine.ask(prompt, location);
-        results.push({ locationId: location.id, locationName: location.name, engine: engine.label, prompt, run, ...evaluateAnswer(ctx, location, others, pageUrl, answer) });
+      for (let n = 1; n <= runs; n++) {
+        if (run.stopped) return run;
+        try {
+          const answer = await engine.ask(prompt, location);
+          run.results.push({ locationId: location.id, locationName: location.name, engine: engine.label, prompt, run: n, ...evaluateAnswer(ctx, location, others, pageUrl, answer) });
+          inARow = 0;
+        } catch (error) {
+          run.failures.push({ locationId: location.id, engine: engine.label, prompt, error: (error as Error).message });
+          inARow++;
+          if (inARow >= MAX_FAILURES_IN_A_ROW) run.stopped = `${MAX_FAILURES_IN_A_ROW} questions in a row failed. The last error: ${(error as Error).message}`;
+        }
         onAnswer();
       }
     }
   }
-  return results;
+  return run;
 }
 
 export interface Share {
@@ -193,8 +252,15 @@ function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
   return map;
 }
 
-export function answersMarkdown(results: AnswerResult[], meta: { brand: string; date: string; synthetic: boolean; runs: number }, history: AnswerHistory = {}): string {
+const cell = (value: string) => value.replace(/\|/g, "/").replace(/\s+/g, " ");
+
+export function answersMarkdown(
+  results: AnswerResult[],
+  meta: { brand: string; date: string; synthetic: boolean; runs: number; failures?: AnswerFailure[]; stopped?: string },
+  history: AnswerHistory = {},
+): string {
   const lines = ["# AI answer check", ""];
+  if (meta.stopped) lines.push(`**The run stopped early.** ${cell(meta.stopped)} The answers below are the ones received before that.`, "");
   if (meta.synthetic) lines.push("**These answers are synthetic example data.** They show what the report looks like. Remove `--demo` and add a key to ask real assistants.", "");
   const all = share(results);
   lines.push(
@@ -216,7 +282,7 @@ export function answersMarkdown(results: AnswerResult[], meta: { brand: string; 
   lines.push("", "## By location", "", "| Location | Answers | Named | Sister named instead | Own page used |", "| --- | ---: | ---: | ---: | ---: |");
   for (const group of groupBy(results, (r) => r.locationId).values()) {
     const s = share(group);
-    lines.push(`| ${group[0]!.locationName} | ${s.answers} | ${s.named} | ${s.sister} | ${group.filter((r) => r.ownPageCited).length} |`);
+    lines.push(`| ${cell(group[0]!.locationName)} | ${s.answers} | ${s.named} | ${s.sister} | ${group.filter((r) => r.ownPageCited).length} |`);
   }
   const sources = topSources(results);
   lines.push("", "## Where the answers came from", "", "The websites the assistants used most. A location that is missing from the ones customers' assistants read is unlikely to be named.", "");
@@ -229,8 +295,13 @@ export function answersMarkdown(results: AnswerResult[], meta: { brand: string; 
     lines.push("| Location | Assistant | Question | What happened | Start of the answer |", "| --- | --- | --- | --- | --- |");
     for (const r of missed) {
       const what = r.mention === "sister" ? `Named ${r.sisters.join(", ")} instead` : r.mention === "brand" ? "Named the brand, no location" : "Brand not named";
-      lines.push(`| ${r.locationName} | ${r.engine} | ${r.prompt} | ${what} | ${r.excerpt.replace(/\|/g, "/")} |`);
+      lines.push(`| ${cell(r.locationName)} | ${r.engine} | ${cell(r.prompt)} | ${what} | ${cell(r.excerpt)} |`);
     }
+  }
+  const failures = meta.failures ?? [];
+  if (failures.length > 0) {
+    lines.push("", "## Questions that got no answer", "", "These are not counted in any share above.", "", "| Location | Assistant | Question | Error |", "| --- | --- | --- | --- |");
+    for (const f of failures) lines.push(`| ${f.locationId} | ${f.engine} | ${cell(f.prompt)} | ${cell(f.error).slice(0, 200)} |`);
   }
   lines.push("");
   return lines.join("\n");

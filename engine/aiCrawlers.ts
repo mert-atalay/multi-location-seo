@@ -4,8 +4,8 @@
 //
 //   search    builds the index an assistant searches. Block it and your pages cannot be
 //             found or cited by that assistant's search.
-//   user      fetches one page because a person asked the assistant about it. Operators
-//             say these fetches may not follow robots.txt, since a person started them.
+//   user      fetches one page because a person asked the assistant about it. OpenAI and
+//             Perplexity say theirs may not follow robots.txt, since a person started it.
 //   training  collects text to train models. Blocking it is a business choice and does
 //             not remove you from AI search.
 //
@@ -38,12 +38,14 @@ export const AI_CRAWLERS: AiCrawler[] = [
   { token: "Applebot", operator: "Apple", use: "search", product: "Siri and Spotlight" },
   { token: "meta-webindexer", operator: "Meta", use: "search", product: "Meta AI search" },
   { token: "DuckAssistBot", operator: "DuckDuckGo", use: "user", product: "DuckAssist" },
+  // Amazon uses one crawler both to answer questions in its products and, it says, possibly for
+  // training. It is listed as search so that `training: "disallow"` never removes a site from Alexa.
+  { token: "Amazonbot", operator: "Amazon", use: "search", product: "Alexa and Amazon's assistants" },
   // Google-Extended and Applebot-Extended are not crawlers. They are names robots.txt can use
   // to opt out of training while Googlebot and Applebot keep crawling for search.
   { token: "Google-Extended", operator: "Google", use: "training", product: "Gemini models" },
   { token: "Applebot-Extended", operator: "Apple", use: "training", product: "Apple models" },
   { token: "meta-externalagent", operator: "Meta", use: "training", product: "Meta models" },
-  { token: "Amazonbot", operator: "Amazon", use: "training", product: "Amazon models and Alexa" },
   { token: "CCBot", operator: "Common Crawl", use: "training", product: "an open crawl many model makers use" },
 ];
 
@@ -71,18 +73,20 @@ export function parseRobots(text: string): Robots {
   const sitemaps: string[] = [];
   let current: Group | null = null;
   let collectingAgents = false;
-  for (const raw of text.split(/\r?\n/)) {
+  for (const raw of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
     const line = raw.replace(/#.*$/, "").trim();
-    const colon = line.indexOf(":");
-    if (colon < 0) continue;
-    const key = line.slice(0, colon).trim().toLowerCase();
-    const value = line.slice(colon + 1).trim();
+    // "Disallow /" with the colon left out is common enough that Google reads it, so this does too.
+    const parts = /^([A-Za-z][A-Za-z -]*?)\s*:\s*(.*)$/.exec(line) ?? /^(user-agent|user agent|allow|disallow)\s+(\S.*)$/i.exec(line);
+    if (!parts) continue;
+    const key = parts[1]!.trim().toLowerCase().replace(/\s+/g, "-");
+    const value = parts[2]!.trim();
     if (key === "user-agent") {
       if (!current || !collectingAgents) {
         current = { agents: [], rules: [], signals: [] };
         groups.push(current);
       }
-      current.agents.push(value.toLowerCase());
+      // "GPTBot/1.0" and "GPTBot*" both mean GPTBot.
+      current.agents.push(value.toLowerCase().replace(/\/.*$/, "").replace(/(?<=.)\*+$/, "").trim());
       collectingAgents = true;
       continue;
     }
@@ -90,6 +94,8 @@ export function parseRobots(text: string): Robots {
       sitemaps.push(value);
       continue;
     }
+    // Only a rule ends the list of user-agents. A Crawl-delay or unknown line between two of them does not.
+    if (key !== "allow" && key !== "disallow" && key !== "content-signal") continue;
     collectingAgents = false;
     if (!current) continue;
     if (key === "allow" || key === "disallow") {
@@ -102,7 +108,18 @@ export function parseRobots(text: string): Robots {
   return { groups, sitemaps };
 }
 
-function matches(pattern: string, path: string): boolean {
+/** "%C3%A9", "%c3%a9" and "é" are the same character in a path. */
+function decoded(value: string): string {
+  try {
+    return decodeURIComponent(value.replace(/%2f/gi, "%252F"));
+  } catch {
+    return value;
+  }
+}
+
+function matches(rawPattern: string, rawPath: string): boolean {
+  const pattern = decoded(rawPattern);
+  const path = decoded(rawPath);
   const anchored = pattern.endsWith("$");
   const body = anchored ? pattern.slice(0, -1) : pattern;
   const source = body.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*");

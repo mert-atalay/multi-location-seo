@@ -259,7 +259,7 @@ export default defineConfig({
 ## Development
 
 ```sh
-npm test            # 93 tests, no network
+npm test            # 108 tests, no network
 npm run typecheck
 npm run dev         # live preview while you edit templates
 ```

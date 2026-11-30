@@ -14,7 +14,7 @@ import { absolute, displayName } from "./jsonld";
 import type { LinkContext } from "./links";
 import { displayPhone, phoneForms, samePhone } from "./load";
 import { ids, paths } from "./plan";
-import { fill } from "./text";
+import { fill, findWords, matchWords } from "./text";
 import type { Finding, HoursInterval, Location, Weekday } from "./types";
 
 /** Where a location's page is: the pattern in `live.locationUrl`, or this kit's own URL. */
@@ -86,7 +86,17 @@ export function auditLivePage(ctx: LinkContext, location: Location, url: string,
   if (!phoneForms(location.phone).some((form) => pageDigits.includes(form))) add("live/fact-not-visible", "error", `The phone number ${displayPhone(location.phone)} is not on the page.`, "Either the page shows a different number or none. Find out which number is right.");
 
   // What the page tells search engines about itself.
-  const robots = [root.querySelector('meta[name="robots"]')?.getAttribute("content") ?? "", xRobotsTag].join(", ");
+  // Every robots tag that applies to all crawlers or to Google, plus the response header
+  // unless it is addressed to some other crawler by name.
+  const metaRobots = root
+    .querySelectorAll("meta")
+    .filter((meta) => /^(robots|googlebot)$/i.test(meta.getAttribute("name") ?? ""))
+    .map((meta) => meta.getAttribute("content") ?? "");
+  // "otherbot: nosnippet" names a crawler; "max-snippet:0" and "unavailable_after: ..." are directives.
+  const headerAgent = /^\s*([a-z0-9_-]+)\s*:/i.exec(xRobotsTag)?.[1]?.toLowerCase();
+  const isDirective = headerAgent !== undefined && /^(max-snippet|max-image-preview|max-video-preview|unavailable_after)$/.test(headerAgent);
+  const header = headerAgent && !isDirective && headerAgent !== "googlebot" ? "" : xRobotsTag;
+  const robots = [...metaRobots, header].join(", ");
   const planned = ctx.pageById.get(ids.location(location.id));
   if (/noindex/i.test(robots) && planned?.index) add("live/noindex", "warning", "The page carries noindex, so it cannot appear in search.", "Remove the noindex unless the page is meant to be hidden.");
   const canonical = root.querySelector('link[rel="canonical"]')?.getAttribute("href");
@@ -97,9 +107,13 @@ export function auditLivePage(ctx: LinkContext, location: Location, url: string,
   if (/\bnosnippet\b|max-snippet\s*:\s*0\b/i.test(robots) && planned?.index) {
     add("ai/nosnippet", "warning", "The page carries nosnippet or max-snippet:0. Google will not quote it in search results, AI Overviews or AI Mode.", "Remove the directive unless the page is meant to stay out of answers.");
   }
-  const sentence = body.querySelectorAll("p").some((p) => {
-    const words = loose(p.text);
-    return p.text.trim().split(/\s+/).length >= 12 && words.includes(loose(location.street)) && words.includes(loose(location.city));
+  const streetWords = matchWords(location.street);
+  const cityWords = matchWords(location.city);
+  const sentence = body.querySelectorAll("p, li, dd").some((block) => {
+    // A footer listing every branch, and text Google is told not to quote, do not count.
+    if (block.closest("footer") || block.closest("[data-nosnippet]")) return false;
+    const words = matchWords(block.text);
+    return words.length >= 12 && findWords(words, streetWords) >= 0 && findWords(words, cityWords) >= 0;
   });
   if (!sentence) {
     add("ai/no-answer-passage", "info", "No paragraph on the page says where this location is in a sentence. Assistants quote sentences, and an address block alone gives them nothing to quote.", "Add a short paragraph with the name, address, hours and phone. The get_location tool returns one as `answer`, written from the data.");
@@ -158,16 +172,19 @@ export async function fetchPage(fetcher: Fetch, url: string): Promise<{ status: 
   return { status: response.status, html: response.ok ? await response.text() : "", xRobotsTag: response.headers?.get("x-robots-tag") ?? "" };
 }
 
-/** A text file at the site root, or null when it is not there. */
-export async function fetchText(fetcher: Fetch, url: string): Promise<string | null> {
+/** A text file at the site root: its text, "missing" when the site has none, or "unreadable" when that could not be established. */
+export type RootFile = { state: "found"; text: string } | { state: "missing" } | { state: "unreadable"; why: string };
+
+export async function fetchText(fetcher: Fetch, url: string): Promise<RootFile> {
   try {
     const response = await fetcher(url, { headers: { "user-agent": "multi-location-seo live audit", accept: "text/plain" } });
-    if (!response.ok) return null;
+    if (response.status === 404 || response.status === 410) return { state: "missing" };
+    if (!response.ok) return { state: "unreadable", why: `status ${response.status}` };
     const text = await response.text();
-    // Some sites answer every unknown address with their HTML home page.
-    return /^\s*<(!doctype|html)/i.test(text) ? null : text;
-  } catch {
-    return null;
+    // Some sites answer every unknown address with an HTML page and status 200.
+    return text.replace(/^\uFEFF/, "").trimStart().startsWith("<") ? { state: "missing" } : { state: "found", text };
+  } catch (error) {
+    return { state: "unreadable", why: (error as Error).message };
   }
 }
 
@@ -175,7 +192,7 @@ export async function fetchText(fetcher: Fetch, url: string): Promise<string | n
  * Checks that apply to the whole live site rather than one page: which AI crawlers
  * robots.txt lets reach the location pages, and whether there is an llms.txt.
  */
-export function auditLiveSite(origin: string, pageUrls: string[], robotsText: string | null, llmsText: string | null): Finding[] {
+export function auditLiveSite(origin: string, pageUrls: string[], robotsFile: RootFile, llmsFile: RootFile): Finding[] {
   const paths = pageUrls.map((url) => {
     try {
       return new URL(url).pathname;
@@ -183,8 +200,17 @@ export function auditLiveSite(origin: string, pageUrls: string[], robotsText: st
       return "/";
     }
   });
-  const findings = robotsFindings(robotsText, paths, `${origin}/robots.txt`);
-  if (llmsText === null) {
+  const findings: Finding[] =
+    robotsFile.state === "unreadable"
+      ? [{
+          code: "ai/robots-unreadable",
+          severity: "warning",
+          where: `${origin}/robots.txt`,
+          message: `robots.txt could not be read (${robotsFile.why}), so crawler access is unknown. Google treats a robots.txt that keeps failing as a block on the whole site.`,
+          fix: "Open the address in a browser. If it fails there too, fix it before anything else.",
+        }]
+      : robotsFindings(robotsFile.state === "found" ? robotsFile.text : null, paths, `${origin}/robots.txt`);
+  if (llmsFile.state === "missing") {
     findings.push({ code: "ai/no-llms-txt", severity: "info", where: `${origin}/llms.txt`, message: "There is no llms.txt. It is an optional plain-text map of the site for language models.", fix: "`npm run build` writes one from the data in dist/llms.txt; it can be uploaded to the root of any site." });
   }
   return findings;

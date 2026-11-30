@@ -127,3 +127,34 @@ export function profileLabel(url: string): string {
   }
   return PLATFORMS.find(([pattern]) => pattern.test(host))?.[1] ?? host.replace(/^www\./, "");
 }
+
+const STREET_WORDS: Record<string, string> = {
+  street: "st", avenue: "ave", av: "ave", road: "rd", boulevard: "blvd", drive: "dr", lane: "ln", court: "ct", place: "pl",
+  highway: "hwy", parkway: "pkwy", square: "sq", terrace: "ter", crescent: "cres", suite: "ste", north: "n", south: "s", east: "e", west: "w",
+  northeast: "ne", northwest: "nw", southeast: "se", southwest: "sw", saint: "st", mount: "mt",
+};
+
+/**
+ * Text reduced to lower-case words for comparing names and addresses however they are
+ * written: accents and apostrophes dropped, "&" read as "and", "Street" equal to "St.".
+ */
+export function matchWords(value: string): string[] {
+  return value
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/['\u2019]/g, "")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .map((word) => STREET_WORDS[word] ?? word);
+}
+
+/** Position of the word sequence `needle` in `haystack`, at or after `from`. -1 when absent. */
+export function findWords(haystack: string[], needle: string[], from = 0): number {
+  if (needle.length === 0) return -1;
+  for (let i = from; i + needle.length <= haystack.length; i++) {
+    if (needle.every((word, offset) => haystack[i + offset] === word)) return i;
+  }
+  return -1;
+}

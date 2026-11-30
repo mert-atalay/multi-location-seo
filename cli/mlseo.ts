@@ -22,7 +22,7 @@ import { compareListing, fetchPlace, networkFindings, type ListingHealth } from 
 import { findEntities } from "../engine/adapters/wikidata";
 import { AI_CRAWLERS, access, parseRobots } from "../engine/aiCrawlers";
 import { auditMarkdown } from "../engine/answer";
-import { answersMarkdown, askAbout, historyUpdate, promptsFor, share, syntheticEngine, type AnswerEngine, type AnswerHistory, type AnswerResult } from "../engine/answers";
+import { answersMarkdown, askAbout, historyUpdate, promptsFor, share, syntheticEngine, type AnswerEngine, type AnswerHistory, type AnswerResult, type AnswerRun } from "../engine/answers";
 import { accessToken, indexChanges, inspectUrl, pickUrls, type Fetch, type IndexHistory, type IndexStatus } from "../engine/adapters/searchConsole";
 import { auditBuild, readBuild } from "../engine/audit";
 import { FAQ_COLUMNS, LOCATION_COLUMNS, OFFERING_COLUMNS, SERVICE_COLUMNS } from "../engine/columns";
@@ -111,8 +111,10 @@ function audit(): boolean {
   if (existsSync(robotsFile)) {
     // The kit writes robots.txt itself, so a search crawler shut out here is a bug or a hand edit.
     const robots = parseRobots(readFileSync(robotsFile, "utf8"));
+    const indexable = site.pages.filter((p) => p.index).map((p) => p.path);
     for (const crawler of AI_CRAWLERS.filter((c) => c.use !== "training")) {
-      if (!access(robots, crawler.token, "/").allowed) result.findings.push({ code: "built/robots-blocks-search", severity: "error", where: "/robots.txt", message: `robots.txt blocks ${crawler.token}, which ${crawler.product} depends on.` });
+      const blocked = indexable.find((path) => !access(robots, crawler.token, path).allowed);
+      if (blocked) result.findings.push({ code: "built/robots-blocks-search", severity: "error", where: "/robots.txt", message: `robots.txt blocks ${crawler.token} from ${blocked}. ${crawler.product} depends on it.` });
     }
   }
   write(reportsDir, "audit.md", auditReport(site, result.findings, result.pagesChecked, result.linksChecked));
@@ -287,9 +289,13 @@ async function live(): Promise<void> {
   }
   process.stdout.write("\n");
   const clean = checked - new Set(findings.filter((f) => f.severity !== "info").map((f) => f.where)).size;
-  if (urls.length > 0) {
-    const origin = new URL(urls[0]!).origin;
-    findings.push(...auditLiveSite(origin, urls, await fetchText(fetcher, `${origin}/robots.txt`), await fetchText(fetcher, `${origin}/llms.txt`)));
+  const byOrigin = new Map<string, string[]>();
+  for (const url of urls) {
+    const origin = new URL(url).origin;
+    byOrigin.set(origin, [...(byOrigin.get(origin) ?? []), url]);
+  }
+  for (const [origin, pages] of byOrigin) {
+    findings.push(...auditLiveSite(origin, pages, await fetchText(fetcher, `${origin}/robots.txt`), await fetchText(fetcher, `${origin}/llms.txt`)));
   }
   write(reportsDir, "live.md", `# Live site audit\n\n${checked} location pages fetched and compared with the data. ${clean} agree with it.\n\n${findingsMarkdown(findings)}`);
   const text = consoleSummary(findings);
@@ -374,31 +380,37 @@ async function answers(): Promise<void> {
   const demo = flag("demo");
   const cfg = site.config.answers;
   const only = option("location");
-  const runs = Math.max(1, Number(option("runs") ?? cfg.runs));
+  const runs = Number(option("runs") ?? cfg.runs);
+  if (!Number.isInteger(runs) || runs < 1 || runs > 20) {
+    console.error("--runs must be a whole number from 1 to 20.");
+    process.exit(2);
+  }
   const open = liveLocations(site.dataset).filter((l) => l.status === "open");
   const targets = open.filter((l) => !only || l.id === only);
   if (targets.length === 0) {
     console.error(only ? `No open location has the id "${only}".` : "There are no open locations to ask about.");
     process.exit(2);
   }
-  const wanted = (option("engine")?.split(",").map((e) => e.trim()) ?? cfg.engines) as string[];
-  const engines: AnswerEngine[] = demo
-    ? [syntheticEngine(site, open)]
-    : wanted.map((id) => {
-        if (id === "openai") return openAiEngine(fetcher, need("OPENAI_API_KEY"), cfg.models.openai);
-        if (id === "perplexity") return perplexityEngine(fetcher, need("PERPLEXITY_API_KEY"), cfg.models.perplexity);
-        if (id === "gemini") return geminiEngine(fetcher, need("GEMINI_API_KEY"), cfg.models.gemini);
-        console.error(`Unknown assistant "${id}". Use openai, perplexity or gemini.`);
-        process.exit(2);
-      });
+  const wanted = [...new Set((option("engine")?.split(",").map((e) => e.trim()).filter(Boolean) ?? cfg.engines) as string[])];
+  if (!demo && wanted.length === 0) {
+    console.error("No assistant chosen. List at least one under answers.engines in mlseo.config.ts, or pass --engine openai.");
+    process.exit(2);
+  }
+  for (const id of wanted) {
+    if (!["openai", "perplexity", "gemini"].includes(id)) {
+      console.error(`Unknown assistant "${id}". Use openai, perplexity or gemini.`);
+      process.exit(2);
+    }
+  }
+  const engineCount = demo ? 1 : wanted.length;
   const plan = targets.map((location) => ({ location, prompts: promptsFor(site, location, cfg.prompts) }));
-  const questions = plan.reduce((sum, p) => sum + p.prompts.length, 0) * engines.length * runs;
+  const questions = plan.reduce((sum, p) => sum + p.prompts.length, 0) * engineCount * runs;
   if (questions === 0) {
     console.error("No questions. Add them under answers.prompts in mlseo.config.ts.");
     process.exit(2);
   }
   if (!demo) {
-    console.log(`${targets.length} locations, ${engines.length} assistant${engines.length === 1 ? "" : "s"}, ${runs} run${runs === 1 ? "" : "s"} per question = ${questions} billed questions.`);
+    console.log(`${targets.length} locations, ${engineCount} assistant${engineCount === 1 ? "" : "s"}, ${runs} run${runs === 1 ? "" : "s"} per question = ${questions} billed questions.`);
     if (flag("dry-run")) {
       for (const p of plan.slice(0, 3)) for (const prompt of p.prompts) console.log(`  ${p.location.id}: ${prompt}`);
       return;
@@ -408,22 +420,38 @@ async function answers(): Promise<void> {
       return;
     }
   }
-  const results: AnswerResult[] = [];
+  // Keys are read only now, so --dry-run works before any key is set.
+  const engines: AnswerEngine[] = demo
+    ? [syntheticEngine(site, open)]
+    : wanted.map((id) => {
+        if (id === "openai") return openAiEngine(fetcher, need("OPENAI_API_KEY"), cfg.models.openai);
+        if (id === "perplexity") return perplexityEngine(fetcher, need("PERPLEXITY_API_KEY"), cfg.models.perplexity);
+        return geminiEngine(fetcher, need("GEMINI_API_KEY"), cfg.models.gemini);
+      });
+  const run: AnswerRun = { results: [], failures: [] };
   let done = 0;
   for (const { location, prompts } of plan) {
-    results.push(...(await askAbout(site, engines, location, open, liveUrl(site, location), prompts, runs, () => {
+    await askAbout(site, engines, location, open, liveUrl(site, location), prompts, runs, run, () => {
       done++;
-      if (!demo) process.stdout.write(`\r${done} of ${questions} answers`);
-    })));
+      if (!demo) process.stdout.write(`\r${done} of ${questions} questions`);
+    });
+    if (run.stopped) break;
   }
   if (!demo) process.stdout.write("\n");
+  const results: AnswerResult[] = run.results;
   const historyFile = join(stateDir, "answers.json");
   const history = demo ? {} : readJson<AnswerHistory>(historyFile, {});
-  write(reportsDir, "answers.md", answersMarkdown(results, { brand: site.dataset.brand.name, date: site.today, synthetic: demo, runs }, history));
+  write(reportsDir, "answers.md", answersMarkdown(results, { brand: site.dataset.brand.name, date: site.today, synthetic: demo, runs, failures: run.failures, ...(run.stopped ? { stopped: run.stopped } : {}) }, history));
   if (!demo) {
-    write(reportsDir, "answers.json", JSON.stringify(results, null, 2));
-    write(stateDir, "answers.json", JSON.stringify({ ...history, ...historyUpdate(results, site.today) }, null, 2));
+    write(reportsDir, "answers.json", JSON.stringify({ results, failures: run.failures }, null, 2));
+    // Only a complete run of every location is kept as the figure later runs are compared with.
+    if (!only && !run.stopped && run.failures.length === 0) write(stateDir, "answers.json", JSON.stringify({ ...history, ...historyUpdate(results, site.today) }, null, 2));
   }
+  if (run.failures.length > 0) {
+    console.log(`${run.failures.length} question${run.failures.length === 1 ? "" : "s"} got no answer: ${run.failures[0]!.error.slice(0, 200)}`);
+    process.exitCode = 1;
+  }
+  if (run.stopped) console.log("The run stopped early. The report holds the answers received before that.");
   const s = share(results);
   console.log(`${s.answers} answers read, the location was named in ${s.named}, a sister location instead in ${s.sister}  ->  reports/answers.md`);
   if (demo) console.log("These answers are synthetic example data. Remove --demo and add a key to ask real assistants.");

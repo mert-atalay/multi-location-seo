@@ -81,6 +81,17 @@ export function normalizePhone(raw: string, country: string): string | null {
  * The forms a number may take on a page, as digit strings: the full international number,
  * and the national number with a one to three digit country code removed.
  */
+/**
+ * Two profile links are the same page when only the host's case, a fragment or a trailing
+ * slash differs. The query string is kept: Apple Maps, Bing and Facebook identify the
+ * place in it.
+ */
+export function profileKey(url: string): string {
+  const [, origin = "", rest = ""] = /^(https?:\/\/[^/?#]+)([^#]*)/i.exec(url) ?? [];
+  const [path = "", query] = rest.split("?");
+  return `${origin.toLowerCase().replace(/^http:/, "https:")}${path.replace(/\/+$/, "")}${query ? `?${query}` : ""}`;
+}
+
 export function phoneForms(e164: string): string[] {
   const digits = e164.replace(/\D/g, "");
   if (digits.startsWith("1") && digits.length === 11) return [digits, digits.slice(1)];
@@ -239,8 +250,10 @@ export function loadDataset(dir: string): { dataset: Dataset; findings: Finding[
     if (get("announcement") && !get("announcement_expires")) {
       bad("data/missing-value", 'An announcement needs "announcement_expires", so it cannot outlive the event.', "Add the last day the announcement is true.");
     }
-    const profiles = get("profiles").split(/[;\s]+/).map((p) => p.trim()).filter(Boolean);
-    if (profiles.some((url) => !/^https:\/\/[^\s]+$/.test(url))) bad("data/bad-link", 'Every entry in "profiles" must be an https:// URL, separated by semicolons.');
+    // A new entry starts wherever a separator is followed by a URL, so a ";" or "," inside a URL survives.
+    const profileEntries = get("profiles").split(/[;,\s]+(?=https?:\/\/)/i).map((p) => p.trim().replace(/[;,]+$/, "")).filter(Boolean);
+    if (profileEntries.some((url) => !/^https:\/\/[^\s]+$/.test(url))) bad("data/bad-link", 'Every entry in "profiles" must be a full https:// URL. Separate entries with a semicolon.');
+    const profiles = profileEntries.filter((url, index) => profileEntries.findIndex((other) => profileKey(other) === profileKey(url)) === index);
     for (const key of ["photo", "booking_url"]) {
       if (get(key) && !isLink(get(key))) bad("data/bad-link", `"${key}" must start with / or https://.`);
     }
@@ -298,7 +311,6 @@ export function loadDataset(dir: string): { dataset: Dataset; findings: Finding[
   const byPhone = new Map<string, Location>();
   const byAddress = new Map<string, Location>();
   const byProfile = new Map<string, Location>();
-  const profileKey = (url: string) => url.replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
   for (const location of live) {
     const where = `${locationTable.file} row ${location.row} (${location.id})`;
     for (const url of location.profiles) {

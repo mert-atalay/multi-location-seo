@@ -33,13 +33,24 @@ interface ResponsesOutput {
   }[];
 }
 
-function messageText(data: ResponsesOutput): string {
-  return (data.output ?? [])
+/** The answer text, or an error: an empty reply must never be read as "the location was not named". */
+function messageText(label: string, data: ResponsesOutput & { error?: unknown; status?: string; incomplete_details?: { reason?: string } }): string {
+  const text = (data.output ?? [])
     .filter((item) => item.type === "message")
     .flatMap((item) => item.content ?? [])
     .filter((part) => part.type === "output_text")
     .map((part) => part.text ?? "")
-    .join("\n");
+    .join("\n")
+    .trim();
+  if (text === "") throw new Error(`${label} returned no answer text (${describe(data.error) || data.incomplete_details?.reason || data.status || "empty reply"}).`);
+  return text;
+}
+
+function describe(error: unknown): string {
+  if (!error) return "";
+  if (typeof error === "string") return error.slice(0, 200);
+  const message = (error as { message?: unknown }).message;
+  return typeof message === "string" ? message.slice(0, 200) : "error";
 }
 
 /** OpenAI Responses API with the web_search tool: what ChatGPT search draws on. */
@@ -66,7 +77,7 @@ export function openAiEngine(fetcher: Fetch, apiKey: string, model: string): Ans
         // The pages the search read, which is usually a longer list than the ones it cited.
         for (const source of item.action?.sources ?? []) if (isUrl(source.url)) sources.push({ url: source.url, ...(source.title ? { title: source.title } : {}) });
       }
-      return { text: messageText(data), sources: unique(sources) };
+      return { text: messageText("OpenAI", data), sources: unique(sources) };
     },
   };
 }
@@ -87,41 +98,48 @@ export function perplexityEngine(fetcher: Fetch, apiKey: string, model: string):
         .flatMap((item) => item.results ?? [])
         .filter((result) => isUrl(result.url))
         .map((result) => ({ url: result.url!, ...(result.title ? { title: result.title } : {}) }));
-      return { text: messageText(data), sources: unique(sources) };
+      return { text: messageText("Perplexity", data), sources: unique(sources) };
     },
   };
 }
 
 interface GeminiResponse {
+  promptFeedback?: { blockReason?: string };
   candidates?: {
+    finishReason?: string;
     content?: { parts?: { text?: string }[] };
     groundingMetadata?: { groundingChunks?: { web?: { uri?: string; title?: string } }[] };
   }[];
 }
 
 /**
- * Gemini with Grounding with Google Search. The API takes no place for the searcher, so
- * the place has to be in the question, which the default questions already include.
+ * Gemini with Grounding with Google Search. No place for the searcher is sent with the
+ * request, so the place has to be in the question. When a question does not name the
+ * location's city, a short sentence saying where the customer is gets added.
  * Sources come back as redirect addresses with the website's domain as the title.
  */
 export function geminiEngine(fetcher: Fetch, apiKey: string, model: string): AnswerEngine {
   return {
     id: "gemini",
     label: `Gemini with Google Search (${model})`,
-    async ask(prompt: string): Promise<EngineAnswer> {
+    async ask(prompt: string, near: Location): Promise<EngineAnswer> {
+      // A question that does not say where the customer is would be answered for nowhere in particular.
+      const placed = prompt.toLowerCase().includes(near.city.toLowerCase()) ? prompt : `${prompt} I am in ${near.city}, ${near.regionName}.`;
       const data = (await post(
         fetcher,
         "Gemini",
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
         { "x-goog-api-key": apiKey },
-        { contents: [{ parts: [{ text: prompt }] }], tools: [{ google_search: {} }] },
+        { contents: [{ parts: [{ text: placed }] }], tools: [{ google_search: {} }] },
       )) as GeminiResponse;
       const candidate = data.candidates?.[0];
       const sources = (candidate?.groundingMetadata?.groundingChunks ?? [])
         .map((chunk) => chunk.web)
         .filter((web): web is { uri: string; title?: string } => isUrl(web?.uri))
         .map((web) => ({ url: web.uri, ...(web.title ? { title: web.title } : {}) }));
-      return { text: (candidate?.content?.parts ?? []).map((part) => part.text ?? "").join(""), sources: unique(sources) };
+      const text = (candidate?.content?.parts ?? []).map((part) => part.text ?? "").join("").trim();
+      if (text === "") throw new Error(`Gemini returned no answer text (${data.promptFeedback?.blockReason || candidate?.finishReason || "empty reply"}).`);
+      return { text, sources: unique(sources) };
     },
   };
 }

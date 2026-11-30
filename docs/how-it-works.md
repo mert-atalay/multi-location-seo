@@ -83,7 +83,7 @@ Every page also carries breadcrumbs. Header and footer links exist but are not c
 | `data/duplicate-address` | error | Two live locations at the same address |
 | `data/duplicate-phone` | warning | Two live locations share a phone number |
 | `data/duplicate-profile` | warning | Two locations share a profile URL, or a location lists the brand's own page |
-| `data/no-sameas` | note | `sameAs` in brand.json is empty |
+| `data/no-sameas` | note | `sameAs` in brand.json is an empty list |
 | `data/coordinates-far` | warning | More than 60 km from another location in the same city |
 | `data/missing-alt` | warning | A photo with no description |
 | `data/closed-without-redirect` | warning | A closed location's URL will return 404 |
@@ -155,6 +155,7 @@ Every page also carries breadcrumbs. Header and footer links exist but are not c
 | --- | --- |
 | `ai/crawler-blocked` | `robots.txt` keeps an AI search or user crawler away from location pages |
 | `ai/training-blocked` | The training crawlers that are blocked. A note: this may be deliberate |
+| `ai/robots-unreadable` | `robots.txt` answered with an error, so access is unknown |
 | `ai/no-robots`, `ai/no-llms-txt` | The site has no `robots.txt`, or no `llms.txt` |
 | `ai/content-signal` | The Content-Signal line found in `robots.txt`, or what is wrong with it |
 | `ai/nosnippet` | A page carries `nosnippet` or `max-snippet:0`, so Google will not quote it |

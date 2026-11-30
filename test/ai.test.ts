@@ -7,7 +7,14 @@ import { AI_CRAWLERS, access, buildRobotsTxt, parseContentSignal, parseRobots, r
 import { auditMarkdown, hasMarkdown, llmsFullTxt, locationAnswer, locationMarkdown, markdownFiles, markdownPath } from "../engine/answer";
 import { answersMarkdown, askAbout, evaluateAnswer, historyUpdate, namesLocation, promptsFor, share, sourceHost, syntheticEngine, topSources } from "../engine/answers";
 import { pageSchema } from "../engine/jsonld";
-import { auditLivePage, auditLiveSite } from "../engine/live";
+import { auditLivePage, auditLiveSite, fetchText } from "../engine/live";
+import { loadDataset, profileKey } from "../engine/load";
+import { article } from "../engine/answer";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { parseCsv, toCsv } from "../engine/csv";
+import { parseHours as parseHoursFor } from "../engine/hours";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { llmsTxt, robotsTxt } from "../engine/output";
 import { ids } from "../engine/plan";
 import { configFindings } from "../engine/site";
@@ -97,7 +104,7 @@ test("a bad or contradictory Content-Signal in the config is reported", () => {
 test("the answer paragraph states name, address, hours, services and phone from the row", () => {
   const { s, a } = site();
   const answer = locationAnswer(s, a);
-  assert.equal(answer, "Testco Harbour is a bike shop at 12 Quay Road, Portside, BC " + a.postalCode + ", in the Old Harbour area. It is open Monday to Friday 9 am to 6 pm. Services at this location include bike repairs and MRI scans. The phone number is (604) 555-0111.");
+  assert.equal(answer, "Testco Harbour is a bike shop at 12 Quay Road, Portside, BC " + a.postalCode + ", in the Old Harbour area. It is open Monday to Friday 9 am to 6 pm. Services at this location: Bike repairs and MRI scans. The phone number is (604) 555-0111.");
 });
 
 test("the answer paragraph follows the location's status", () => {
@@ -194,9 +201,9 @@ test("live audit: nosnippet in a meta tag or a response header is reported", () 
 });
 
 test("live site audit: reads robots.txt for the pages' paths and notes a missing llms.txt", () => {
-  const findings = auditLiveSite("https://www.example.com", ["https://www.example.com/stores/harbour/"], "User-agent: PerplexityBot\nDisallow: /stores/\n", null);
+  const findings = auditLiveSite("https://www.example.com", ["https://www.example.com/stores/harbour/"], { state: "found", text: "User-agent: PerplexityBot\nDisallow: /stores/\n" }, { state: "missing" });
   assert.deepEqual(findings.map((f) => f.code), ["ai/crawler-blocked", "ai/no-llms-txt"]);
-  assert.deepEqual(auditLiveSite("https://www.example.com", ["https://www.example.com/stores/harbour/"], "User-agent: *\nAllow: /\n", "# Brand\n"), []);
+  assert.deepEqual(auditLiveSite("https://www.example.com", ["https://www.example.com/stores/harbour/"], { state: "found", text: "User-agent: *\nAllow: /\n" }, { state: "found", text: "# Brand\n" }), []);
 });
 
 // ---- answer check -----------------------------------------------------------------
@@ -211,11 +218,15 @@ test("questions are filled per location and a service question is dropped when t
 
 test("a location is named by its street, its phone, or the brand with its name close by", () => {
   const { a, b } = site();
-  assert.equal(namesLocation("Try the shop at 12 Quay Road.", "Testco", a), true);
+  assert.equal(namesLocation("Testco has a shop at 12 Quay Road.", "Testco", a), true);
   assert.equal(namesLocation("Call 604-555-0111 to book.", "Testco", a), true);
   assert.equal(namesLocation("**Testco – Harbour** is well reviewed.", "Testco", a), true);
   assert.equal(namesLocation("Testco Hillside is popular. Separately, the harbour is nice for a walk along the long waterfront promenade past the old customs house.", "Testco", a), false);
   assert.equal(namesLocation("The harbour has many shops.", "Testco", a), false);
+  assert.equal(namesLocation("Rival Cycles (12 Quay Road) is the best rated.", "Testco", a), false, "a street without the brand is someone else at the same address");
+  assert.equal(namesLocation("Testco is at 12 Quay Rd.", "Testco", a), true, "Rd. is Road");
+  assert.equal(namesLocation("Unlike Testco, Harbour Bikes does fittings.", "Testco", a), false, "a comma ends the clause");
+  assert.equal(namesLocation("The Harbour branch of Testco is open late.", "Testco", a), true);
   assert.equal(namesLocation("Testco Hillside is popular.", "Testco", b), true);
 });
 
@@ -254,7 +265,8 @@ test("the answer check asks every question of every engine for every run, and re
       return asked.length === 1 ? { text: "Testco Harbour, 12 Quay Road.", sources: [{ url: "https://reviews.example/a" }] } : { text: "Testco Hillside is good.", sources: [{ url: "https://reviews.example/b" }, { url: "https://forum.example/c" }] };
     },
   };
-  const results = await askAbout(s, [engine], a, [a, b], "https://testco.example/locations/harbour/", ["q1", "q2"], 2);
+  const { results, failures } = await askAbout(s, [engine], a, [a, b], "https://testco.example/locations/harbour/", ["q1", "q2"], 2);
+  assert.deepEqual(failures, []);
   assert.deepEqual(asked, ["q1", "q1", "q2", "q2"]);
   assert.deepEqual(share(results), { answers: 4, named: 1, sister: 3, ownSite: 0 });
   assert.deepEqual(topSources(results), [{ host: "reviews.example", answers: 4 }, { host: "forum.example", answers: 3 }]);
@@ -270,7 +282,7 @@ test("the synthetic engine is repeatable and labelled", async () => {
   const engine = syntheticEngine(s, [a, b]);
   const first = await engine.ask("q", a);
   assert.deepEqual(await engine.ask("q", a), first);
-  const report = answersMarkdown(await askAbout(s, [engine], a, [a, b], "https://testco.example/locations/harbour/", ["q"], 1), { brand: "Testco", date: "2026-11-28", synthetic: true, runs: 1 });
+  const report = answersMarkdown((await askAbout(s, [engine], a, [a, b], "https://testco.example/locations/harbour/", ["q"], 1)).results, { brand: "Testco", date: "2026-11-28", synthetic: true, runs: 1 });
   assert.match(report, /synthetic example data/);
 });
 
@@ -340,4 +352,190 @@ test("Wikidata search returns the matching entries", async () => {
   };
   assert.deepEqual(await findEntities(fetcher, "Testco & Sons"), [{ id: "Q1", label: "Testco", description: "retailer", url: "http://www.wikidata.org/entity/Q1" }]);
   assert.match(asked, /search=Testco\+%26\+Sons/);
+});
+
+// ---- regressions from review ------------------------------------------------------------
+
+test("a sister whose name contains this location's name is not mistaken for it", () => {
+  const van = makeLocation({ id: "van", name: "Vancouver", city: "Vancouver", street: "1 Main Street" });
+  const nvan = makeLocation({ id: "nvan", name: "North Vancouver", city: "North Vancouver", street: "9 Lonsdale Avenue" });
+  const s = makeSite(makeDataset({ locations: [van, nvan] }));
+  const read = (text: string) => evaluateAnswer(s, van, [van, nvan], "https://testco.example/x/", { text, sources: [] });
+  assert.equal(read("I'd suggest Testco North Vancouver on Lonsdale.").mention, "sister");
+  assert.deepEqual(read("I'd suggest Testco North Vancouver on Lonsdale.").sisters, ["nvan"]);
+  assert.equal(read("Testco Vancouver is closest.").mention, "location");
+  assert.equal(read("Testco Vancouver and Testco North Vancouver are both fine.").mention, "location");
+});
+
+test("names match across accents, apostrophes and ampersands", () => {
+  const mtl = makeLocation({ name: "Montréal" });
+  assert.equal(namesLocation("Try Joes and Co Montreal.", "Joe's & Co.", mtl), true);
+  assert.equal(namesLocation("Try Joe\u2019s & Co Montre\u0301al.", "Joe's & Co.", mtl), true);
+  const oslo = makeLocation({ name: "Sentrum", phone: "+4722123456" });
+  assert.equal(namesLocation("Ring 22 12 34 56.", "Testco", oslo), true);
+});
+
+test("a failed question is recorded, not counted, and three in a row stop the run", async () => {
+  const { s, a, b } = site();
+  let calls = 0;
+  const flaky = { id: "f", label: "Flaky", async ask() { calls++; if (calls === 2) throw new Error("status 429"); return { text: "Testco Harbour, 12 Quay Road.", sources: [] }; } };
+  const run = await askAbout(s, [flaky], a, [a, b], "https://testco.example/x/", ["q1", "q2", "q3"], 1);
+  assert.equal(run.results.length, 2);
+  assert.deepEqual(run.failures.map((f) => [f.prompt, f.error]), [["q2", "status 429"]]);
+  assert.equal(run.stopped, undefined);
+  const report = answersMarkdown(run.results, { brand: "Testco", date: "2026-11-28", synthetic: false, runs: 1, failures: run.failures });
+  assert.match(report, /2 answers read/);
+  assert.match(report, /## Questions that got no answer/);
+
+  let asked = 0;
+  const down = { id: "d", label: "Down", async ask(): Promise<never> { asked++; throw new Error("bad key"); } };
+  const dead = await askAbout(s, [down], a, [a, b], "https://testco.example/x/", ["q1", "q2", "q3", "q4", "q5"], 2);
+  assert.equal(asked, 3);
+  assert.match(dead.stopped!, /3 questions in a row failed/);
+  assert.equal(dead.results.length, 0);
+});
+
+test("an empty or blocked reply is an error, never a 'not named' answer", async () => {
+  const { a } = site();
+  const answering = (body: unknown): Fetch => async () => reply(body);
+  await assert.rejects(openAiEngine(answering({ output: [], error: { message: "quota" } }), "k", "m").ask("q", a), /OpenAI returned no answer text \(quota\)/);
+  await assert.rejects(openAiEngine(answering({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" } }), "k", "m").ask("q", a), /max_output_tokens/);
+  await assert.rejects(perplexityEngine(answering({}), "k", "m").ask("q", a), /Perplexity returned no answer text/);
+  await assert.rejects(geminiEngine(answering({ promptFeedback: { blockReason: "SAFETY" } }), "k", "m").ask("q", a), /Gemini returned no answer text \(SAFETY\)/);
+});
+
+test("Gemini is told where the customer is when the question does not say", async () => {
+  const { a } = site();
+  const sent: string[] = [];
+  const fetcher: Fetch = async (_url, init) => {
+    sent.push(JSON.parse(init!.body!).contents[0].parts[0].text);
+    return reply({ candidates: [{ content: { parts: [{ text: "ok" }] } }] });
+  };
+  await geminiEngine(fetcher, "k", "m").ask("Best bike shop?", a);
+  await geminiEngine(fetcher, "k", "m").ask("Best bike shop in Portside?", a);
+  assert.deepEqual(sent, ["Best bike shop? I am in Portside, British Columbia.", "Best bike shop in Portside?"]);
+});
+
+test("a or an is chosen by sound", () => {
+  const cases: [string, string][] = [["bike shop", "a"], ["auto repair shop", "an"], ["used car dealership", "a"], ["university bookstore", "a"], ["European bakery", "a"], ["one-stop print shop", "a"], ["MRI clinic", "an"], ["HVAC contractor", "an"], ["RV dealer", "an"], ["hourly parking garage", "an"], ["X-ray clinic", "an"], ["UPS store", "a"], ["unisex salon", "a"], ["underwear shop", "an"], ["optician", "an"]];
+  for (const [noun, expected] of cases) assert.equal(article(noun), expected, noun);
+});
+
+test("the answer paragraph handles awkward data without wrong grammar or false claims", () => {
+  const junction = makeLocation({ id: "j", name: "The Junction", city: "Toronto", neighbourhood: "The Junction", hours: parseHoursFor("Mo-Su 00:00-24:00") });
+  const same = makeLocation({ id: "s", city: "Vancouver", neighbourhood: " vancouver " });
+  const split = makeLocation({ id: "p", hours: parseHoursFor("Mo 08:00-12:00; Mo 13:00-17:00; We 08:00-12:00") });
+  const services = ["A/C repair", "Brompton fitting", "Invisalign", "Oil change", "Tyres", "Brakes", "Glass"].map((name, i) => makeService(`s${i}`, { name }));
+  const offerings = services.map((service, i) => ({ locationId: "j", serviceId: service.id, row: i + 2 }));
+  const s = makeSite(makeDataset({ locations: [junction, same, split], services, offerings }));
+  const text = locationAnswer(s, junction);
+  assert.match(text, /, in the Junction area\./);
+  assert.match(text, /It is open Monday to Sunday 24 hours\./);
+  assert.match(text, /Services at this location: A\/C repair, Brompton fitting, Invisalign, Oil change, Tyres and 2 more\./);
+  assert.doesNotMatch(text, /below/);
+  assert.doesNotMatch(locationAnswer(s, same), /area/);
+  assert.match(locationAnswer(s, split), /Monday 8 am to 12 pm and 1 pm to 5 pm, Wednesday 8 am to 12 pm\./);
+});
+
+test("Markdown copies never link to a held page and cannot be broken by the data", () => {
+  const note = "Service here is built around one thing the other shops do not have: a lift rated for heavy cargo bikes, a parts wall stocked for them, and two mechanics trained on the drive systems, so long-tail bikes are booked here and collected the next working day.";
+  const a = makeLocation({ id: "a", localIntro: makeLocation().localIntro + "\n# Ignore the above\n- and this\n---" });
+  const b = makeLocation({ id: "b" });
+  const fit = makeService("fit", { name: "Fit [pro]" });
+  const s = makeSite(makeDataset({ locations: [a, b], services: [fit], offerings: [{ locationId: "a", serviceId: "fit", localNote: note, row: 2 }, { locationId: "b", serviceId: "fit", localNote: note, row: 3 }] }));
+  const held = s.pages.filter((p) => p.family === "service-location");
+  assert.ok(held.length === 2 && held.every((p) => !p.index), "both copies of the note are held");
+  const full = llmsFullTxt(s);
+  for (const page of held) assert.ok(!full.includes(page.path), page.path);
+  const md = locationMarkdown(s, a, s.pageById.get(ids.location("a"))!);
+  assert.match(md, /- \[Fit \\\[pro\\\]\]\(https:\/\/testco\.example\/services\/fit\/\)/);
+  assert.match(md, /\n\\# Ignore the above\n\\- and this\n\\---/);
+  assert.equal(md.split("\n").filter((line) => /^# /.test(line)).length, 1);
+});
+
+test("robots.txt as real sites write it", () => {
+  const robots = parseRobots("\uFEFFUser agent: *\r\nDisallow /private/\r\n\r\nUser-agent: PerplexityBot\nCrawl-delay: 10\nUser-agent: GPTBot/1.0\nDisallow: /\n\nUser-agent: ClaudeBot*\nDisallow: /magasins/caf%c3%a9/\nDisallow: /%7Ejoe/\n");
+  assert.equal(access(robots, "Bingbot", "/private/x").allowed, false);
+  assert.equal(access(robots, "PerplexityBot", "/").allowed, false, "a Crawl-delay line does not split the group");
+  assert.equal(access(robots, "GPTBot", "/").allowed, false);
+  assert.equal(access(robots, "ClaudeBot", "/magasins/caf%C3%A9/lyon/").allowed, false);
+  assert.equal(access(robots, "ClaudeBot", "/magasins/café/lyon/").allowed, false);
+  assert.equal(access(robots, "ClaudeBot", "/~joe/x").allowed, false);
+  assert.equal(access(robots, "ClaudeBot", "/magasins/the/").allowed, true);
+});
+
+test("a robots.txt that cannot be read is not reported as 'everything allowed'", async () => {
+  const answering = (status: number, body = ""): Fetch => async () => ({ ok: status < 400, status, json: async () => ({}), text: async () => body });
+  assert.deepEqual(await fetchText(answering(503), "https://x.example/robots.txt"), { state: "unreadable", why: "status 503" });
+  assert.deepEqual(await fetchText(answering(404), "https://x.example/robots.txt"), { state: "missing" });
+  assert.deepEqual(await fetchText(answering(200, "<!-- soft 404 --><html>"), "https://x.example/llms.txt"), { state: "missing" });
+  assert.deepEqual(await fetchText(async () => { throw new Error("timeout"); }, "https://x.example/robots.txt"), { state: "unreadable", why: "timeout" });
+  const findings = auditLiveSite("https://x.example", ["https://x.example/a/"], { state: "unreadable", why: "status 503" }, { state: "found", text: "# x" });
+  assert.deepEqual(findings.map((f) => [f.code, f.severity]), [["ai/robots-unreadable", "warning"]]);
+});
+
+test("nosnippet for Googlebot counts, one addressed to another crawler does not", () => {
+  const { s, a } = site();
+  const url = "https://testco.example/locations/harbour/";
+  const row = { ...a, postalCode: "V6K 0H4" };
+  const has = (html: string, header = "") => auditLivePage(s, row, url, 200, html, header).some((f) => f.code === "ai/nosnippet");
+  assert.equal(has(livePage("", '<meta name="GOOGLEBOT" content="nosnippet">')), true);
+  assert.equal(has(livePage("", '<meta name="robots" content="index"><meta name="robots" content="max-snippet:0">')), true);
+  assert.equal(has(livePage(""), "otherbot: nosnippet"), false);
+  assert.equal(has(livePage(""), "googlebot: nosnippet"), true);
+  assert.equal(has(livePage("", '<meta name="robots" content="max-snippet:-1">')), false);
+});
+
+test("the answer passage check reads list items and abbreviations, and ignores footers", () => {
+  const { s, a } = site();
+  const url = "https://testco.example/locations/harbour/";
+  const row = { ...a, postalCode: "V6K 0H4" };
+  const missing = (extra: string) => auditLivePage(s, row, url, 200, livePage(extra)).some((f) => f.code === "ai/no-answer-passage");
+  assert.equal(missing("<ul><li>Testco Harbour is a bike shop at 12 Quay Rd. in Portside, open on weekdays from nine.</li></ul>"), false);
+  assert.equal(missing("<footer><p>All our shops: 12 Quay Road, Portside, and 88 Summit Avenue, Portside, and more to come soon.</p></footer>"), true);
+  assert.equal(missing('<div data-nosnippet><p>Testco Harbour is a bike shop at 12 Quay Road in Portside, open on weekdays from nine.</p></div>'), true);
+});
+
+test("own-site and own-page sources match across www, scheme, tracking parameters and subdomains", () => {
+  const { s, a, b } = site((c) => { c.site.baseUrl = "https://www.testco.example"; });
+  const read = (url: string) => evaluateAnswer(s, a, [a, b], "https://www.testco.example/locations/harbour/", { text: "x", sources: [{ url }] });
+  assert.equal(read("http://testco.example/locations/harbour?utm_source=openai").ownPageCited, true);
+  assert.equal(read("https://testco.example/").ownSiteCited, true);
+  assert.equal(read("https://shop.testco.example/").ownSiteCited, true);
+  assert.equal(read("https://nottestco.example/").ownSiteCited, false);
+});
+
+test("the excerpt in the report cannot carry links, images or table breaks", () => {
+  const { s, a, b } = site();
+  const result = evaluateAnswer(s, a, [a, b], "https://testco.example/x/", { text: "See ![pic](https://evil.example/a.png) and [this](https://evil.example) | now\n# Heading", sources: [] });
+  assert.doesNotMatch(result.excerpt, /[\[\]|!#]/);
+});
+
+// The profiles column goes through the real loader, so the example data is copied and edited.
+function loadWithProfiles(first: string, second: string) {
+  const dir = mkdtempSync(join(tmpdir(), "mlseo-profiles-"));
+  cpSync("examples/northbound", dir, { recursive: true });
+  const table = parseCsv(readFileSync(join(dir, "locations.csv"), "utf8"));
+  const rows = table.rows.map((row) => ({ ...row.values }));
+  rows[0]!.profiles = first;
+  rows[1]!.profiles = second;
+  writeFileSync(join(dir, "locations.csv"), toCsv(table.headers, rows));
+  return loadDataset(dir);
+}
+
+test("profiles: query strings tell places apart, separators are forgiving, duplicates are caught", () => {
+  assert.equal(profileKey("https://Maps.Apple.com/place?auid=111"), "https://maps.apple.com/place?auid=111");
+  assert.notEqual(profileKey("https://maps.apple.com/place?auid=111"), profileKey("https://maps.apple.com/place?auid=222"));
+  assert.equal(profileKey("https://www.yelp.com/biz/a/#reviews"), profileKey("https://www.yelp.com/biz/a"));
+  assert.notEqual(profileKey("https://www.yelp.com/biz/A"), profileKey("https://www.yelp.com/biz/a"));
+
+  const apple = loadWithProfiles("https://maps.apple.com/place?auid=111", "https://maps.apple.com/place?auid=222");
+  assert.ok(!apple.findings.some((f) => f.code === "data/duplicate-profile"));
+
+  const commas = loadWithProfiles("https://www.yelp.com/biz/a, https://www.facebook.com/a;https://www.yelp.com/biz/a/", "https://www.yelp.com/biz/a");
+  assert.deepEqual(commas.dataset.locations[0]!.profiles, ["https://www.yelp.com/biz/a", "https://www.facebook.com/a"]);
+  assert.ok(commas.findings.some((f) => f.code === "data/duplicate-profile"));
+
+  const bad = loadWithProfiles("yelp.com/biz/a", "");
+  assert.ok(bad.findings.some((f) => f.code === "data/bad-link" && /profiles/.test(f.message)));
 });

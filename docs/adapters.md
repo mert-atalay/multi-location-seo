@@ -112,9 +112,10 @@ Choose the assistants in `mlseo.config.ts` under `answers.engines`, or per run w
 Things to know:
 
 - **Models are named in the config** (`answers.models`). Providers retire models several times a year. If a run fails with a "model not found" error, put a current model id there. The defaults were current in November 2026.
-- **Gemini takes no searcher location**, so the place has to be in the question. The default questions include it. Gemini also returns its sources as redirect addresses, so the report names the website but cannot tell whether your own page, rather than just your site, was used.
+- **No searcher location is sent to Gemini**, so the place has to be in the question. The default questions include it, and a question that does not name the location's city gets a short sentence added saying where the customer is. Gemini also returns its sources as redirect addresses, so the report names the website but cannot tell whether your own page, rather than just your site, was used.
 - **Cost.** Each question is billed for the model's tokens and usually a fee per search. `--dry-run` prints the number of questions. Runs above 40 questions need `--yes`.
-- **History** is kept in `.mlseo/answers.json`, so the report can show the previous run's share next to this one. `reports/answers.json` holds every answer's result from the last run.
+- **History** is kept in `.mlseo/answers.json`, so the report can show the previous run's share next to this one. Only a complete run over every location, with no failed question, is saved there. `reports/answers.json` holds every answer's result from the last run, and any questions that failed.
+- **Failures.** An error or an empty reply is reported separately and never counted as "not named". Three in a row stop the run.
 - `npm run answers -- --demo` needs no key and writes a report from made-up answers, to show the format.
 
 ## Entity check
