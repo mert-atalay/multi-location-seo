@@ -29,9 +29,12 @@ Only when the user has asked, in this conversation, to update the listings:
 
 1. Show them the exact differences that will be pushed.
 2. Start with one field: `npm run mlseo gbp apply -- --yes --only hours`.
-3. Then the rest: `npm run mlseo gbp apply -- --yes` (phone, website link, hours).
+3. Then the rest: `npm run mlseo gbp apply -- --yes` (phone, website link, hours). `--location <id>` limits any run to one location.
 4. Never include `address` unless the user names it. Google may require the business to verify again after an address change.
-5. Never include `special-hours` unless the user names it. That update replaces every special day on the listing with the upcoming days in the data, so a holiday the listing has and the data lacks would be removed. Show both lists first.
+5. Never include `special-hours` unless the user names it. That update replaces every special day on the listing with the upcoming days in the data, so a holiday the listing has and the data lacks would be removed. `gbp diff` lists those days under "Would be removed from the listing"; show them to the user first.
+6. `gbp apply` holds back holiday hours at any location where they would remove a day, and lists those days under "Held back" in the report with the exact approval command. Never add `--allow-removals` on your own. Ask the user about each held-back day: if the listing is right, add the day to `special_hours`. If the user confirms, in this conversation, that a day should go, approve only that location and date: `npm run mlseo gbp apply -- --yes --only special-hours --location van-kits --allow-removals van-kits=2027-01-02`. If the run says "the removal set changed since the review", show the user the new list and ask again; do not widen the approval yourself.
+7. Holiday hours that run past midnight, on either side, are held back and cannot be approved. Tell the user to change them on Business Profile by hand.
+8. Exit code 2 from `gbp apply --yes` means something was held back and the rest was submitted; 1 means an error, and the report says what was submitted before it. Do not rerun everything after either: run `gbp diff` and act on what is still different. "Submitted" means Google accepted the request for review, not that the listing changed.
 
 Tell the user that Google reviews edits and may take days to show them or may reject them, and that running `gbp diff` again later confirms the result.
 

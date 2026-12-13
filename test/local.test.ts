@@ -2,7 +2,22 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { buildPatch, diffListing, fromGbpSpecialHours, listingToRow, toGbpHours, toGbpSpecialHours, type GbpLocation } from "../engine/adapters/businessProfile";
+import {
+  approvalProblems,
+  buildPatch,
+  compareSpecialHours,
+  diffListing,
+  fromGbpSpecialHours,
+  listingToRow,
+  parseRemovalApprovals,
+  specialHoursHold,
+  toGbpHours,
+  toGbpSpecialHours,
+  type GbpLocation,
+  type GbpSpecialPeriod,
+  type ListingPatch,
+  type SyncField,
+} from "../engine/adapters/businessProfile";
 import { dataForSeoProvider, placesProvider } from "../engine/adapters/gridProviders";
 import { networkFindings } from "../engine/adapters/places";
 import type { Fetch } from "../engine/adapters/searchConsole";
@@ -14,6 +29,7 @@ import { auditLivePage, hoursFromSchema, liveUrl } from "../engine/live";
 import { displayPhone } from "../engine/load";
 import { createServer } from "../engine/mcp";
 import { ids } from "../engine/plan";
+import { dayBefore } from "../engine/text";
 import { TODAY, makeConfig, makeDataset, makeLocation, makeService, makeSite } from "./helpers";
 
 function mockFetch(responses: { status?: number; json?: unknown; text?: string }[]) {
@@ -72,6 +88,200 @@ test("holiday hours: compared with the listing, and pushed only when asked for b
   assert.equal(patch.updateMask, "specialHours");
   assert.equal(patch.body.specialHours!.specialHourPeriods!.length, 2);
   assert.equal(listingToRow(listing, "Testco", TODAY).special_hours, "2026-12-25 closed");
+});
+
+// A row and its listing that agree on everything but holiday hours, unless `over` says otherwise.
+const PAGE = "https://x.example/a/";
+function holidaySync(data: string, onListing: string | GbpSpecialPeriod[], over: Partial<GbpLocation> = {}, today = TODAY) {
+  const location = makeLocation({ id: "a", phone: "+16045550142", street: "1 Main St", city: "Vancouver", region: "BC", postalCode: "V6K 2H4", hours: parseHours("Mo-Fr 09:00-18:00"), specialHours: parseSpecialHours(data) });
+  const periods = typeof onListing === "string" ? toGbpSpecialHours(parseSpecialHours(onListing)) : onListing;
+  const listing: GbpLocation = {
+    name: "locations/1",
+    storeCode: "a",
+    phoneNumbers: { primaryPhone: "+16045550142" },
+    websiteUri: PAGE,
+    regularHours: { periods: toGbpHours(location.hours) },
+    storefrontAddress: { regionCode: "CA", postalCode: "V6K 2H4", administrativeArea: "BC", locality: "Vancouver", addressLines: ["1 Main St"] },
+    ...(periods.length > 0 ? { specialHours: { specialHourPeriods: periods } } : {}),
+    ...over,
+  };
+  const diffs = diffListing(location, listing, PAGE, "", today);
+  const days = diffs.find((d) => d.field === "special-hours")?.days;
+  const hold = (approved: string[] = [], fields: SyncField[] = ["special-hours"]) => specialHoursHold(location, diffs, fields, today, approved);
+  const patch = (fields: SyncField[], approved: string[] = []) => buildPatch(location, diffs, fields, PAGE, "", today, approved);
+  // The comparison without what it was computed from, for short assertions.
+  const changes = days && { removed: days.removed, added: days.added, changed: days.changed, unsendable: days.unsendable };
+  return { location, diffs, days, changes, hold, patch };
+}
+const sentDays = (patch: ListingPatch | null) => fromGbpSpecialHours(patch?.body.specialHours?.specialHourPeriods).map((d) => d.date);
+const none = { removed: [], added: [], changed: [], unsendable: [] };
+/** A listing period written out in full, as Google can return one that ends on the next day. */
+const period = (start: string, opens: string, end: string, closes: string): GbpSpecialPeriod => {
+  const date = (iso: string) => ({ year: Number(iso.slice(0, 4)), month: Number(iso.slice(5, 7)), day: Number(iso.slice(8, 10)) });
+  const time = (hhmm: string) => ({ hours: Number(hhmm.slice(0, 2)), minutes: Number(hhmm.slice(3, 5)) });
+  return { startDate: date(start), endDate: date(end), openTime: time(opens), closeTime: time(closes) };
+};
+
+test("holiday hours: a listing day the data lacks is a removal, and holds the update back until that date is approved", () => {
+  const { diffs, changes, hold, patch } = holidaySync("2026-12-25 closed", "2026-12-25 closed; 2027-01-01 closed");
+  assert.deepEqual(diffs.map((d) => d.field), ["special-hours"]);
+  assert.deepEqual(changes, { ...none, removed: [{ date: "2027-01-01", ours: "", theirs: "closed" }] });
+  assert.deepEqual(hold(), { reason: "removals", removed: [{ date: "2027-01-01", ours: "", theirs: "closed" }] });
+  assert.equal(patch(["special-hours"]), null, "without an approval nothing is sent");
+  assert.equal(hold(["2027-01-01"]), null);
+  const approved = patch(["special-hours"], ["2027-01-01"])!;
+  assert.equal(approved.updateMask, "specialHours");
+  assert.deepEqual(sentDays(approved), ["2026-12-25"], "approved, the update goes and the listing loses 2027-01-01");
+  assert.equal(hold([], ["phone", "website", "hours"]), null, "out of scope, nothing is held back");
+});
+
+test("holiday hours: an approval counts only while it names exactly the days that would be removed now", () => {
+  const { hold, patch } = holidaySync("2026-12-25 closed", "2026-12-25 closed; 2027-01-01 closed; 2027-01-02 closed");
+  const changed = (approved: string[]) => ({ reason: "removals-changed", approved, removed: [{ date: "2027-01-01", ours: "", theirs: "closed" }, { date: "2027-01-02", ours: "", theirs: "closed" }] });
+  assert.deepEqual(hold(["2027-01-01"]), changed(["2027-01-01"]), "a removal appeared that was not approved");
+  assert.deepEqual(hold(["2027-01-01", "2027-01-02", "2027-01-03"]), changed(["2027-01-01", "2027-01-02", "2027-01-03"]), "an approved date is not a removal");
+  assert.equal(patch(["special-hours"], ["2027-01-01"]), null);
+  assert.deepEqual(sentDays(patch(["special-hours"], ["2027-01-02", "2027-01-01"])), ["2026-12-25"]);
+  const fixed = holidaySync("2026-12-25 closed; 2027-01-01 closed; 2027-02-02 closed", "2026-12-25 closed; 2027-01-01 closed");
+  assert.equal(fixed.hold(), null, "only an addition, nothing to approve");
+  assert.equal(fixed.hold(["2027-01-01"])?.reason, "removals-changed", "an approval that no longer matches anything still holds");
+});
+
+test("holiday hours: a day only the data has is an addition and is sent as before", () => {
+  const { changes, patch } = holidaySync("2026-12-24 10:00-15:00; 2026-12-25 closed", "2026-12-25 closed");
+  assert.deepEqual(changes, { ...none, added: [{ date: "2026-12-24", ours: "10:00-15:00", theirs: "" }] });
+  assert.deepEqual(sentDays(patch(["special-hours"])), ["2026-12-24", "2026-12-25"]);
+});
+
+test("holiday hours: different hours or closed state on the same day are changes and are sent as before", () => {
+  // The listing splits New Year's Eve into two periods; the data has one.
+  const split = toGbpSpecialHours([...parseSpecialHours("2026-12-31 13:00-16:00"), ...parseSpecialHours("2026-12-31 10:00-12:00")]);
+  const { changes, patch } = holidaySync("2026-12-24 10:00-15:00; 2026-12-25 closed; 2026-12-31 10:00-16:00", [...toGbpSpecialHours(parseSpecialHours("2026-12-24 10:00-17:00; 2026-12-25 10:00-14:00")), ...split]);
+  assert.deepEqual(changes, {
+    ...none,
+    changed: [
+      { date: "2026-12-24", ours: "10:00-15:00", theirs: "10:00-17:00" },
+      { date: "2026-12-25", ours: "closed", theirs: "10:00-14:00" },
+      { date: "2026-12-31", ours: "10:00-16:00", theirs: "10:00-12:00, 13:00-16:00" },
+    ],
+  });
+  assert.deepEqual(sentDays(patch(["special-hours"])), ["2026-12-24", "2026-12-25", "2026-12-31"]);
+});
+
+test("holiday hours: past days including yesterday are ignored and never sent; today and future count", () => {
+  const { diffs } = holidaySync("2025-12-26 closed; 2026-11-27 closed; 2026-12-25 closed", "2026-01-01 closed; 2026-11-27 closed; 2026-12-25 closed");
+  assert.deepEqual(diffs, [], "2026-11-27 is yesterday relative to TODAY (2026-11-28), and both sides agree on 2026-12-25");
+  const recent = compareSpecialHours(parseSpecialHours("2025-12-26 closed"), toGbpSpecialHours(parseSpecialHours("2026-11-27 closed; 2026-11-28 closed")), TODAY);
+  assert.equal(recent.from, "2026-11-28");
+  assert.deepEqual(recent.removed.map((d) => d.date), ["2026-11-28"], "yesterday is ignored; today still counts");
+  const { patch } = holidaySync("2026-11-27 closed; 2026-12-25 closed", "2026-11-27 closed");
+  assert.deepEqual(sentDays(patch(["special-hours"])), ["2026-12-25"], "past days including yesterday are never sent");
+});
+
+test("holiday hours: a listing with no holiday days only gains days", () => {
+  const { diffs, days, patch } = holidaySync("2026-12-24 10:00-15:00; 2026-12-25 closed", "");
+  assert.equal(diffs[0]!.theirs, "(none)");
+  assert.deepEqual(days!.removed, []);
+  assert.deepEqual(days!.added.map((d) => d.date), ["2026-12-24", "2026-12-25"]);
+  assert.deepEqual(sentDays(patch(["special-hours"])), ["2026-12-24", "2026-12-25"]);
+});
+
+test("holiday hours: data with no holiday days would empty the listing, so the update is held back", () => {
+  const { diffs, days, patch } = holidaySync("", "2026-12-25 closed; 2027-01-01 closed");
+  assert.equal(diffs[0]!.ours, "(none)");
+  assert.deepEqual(days!.removed.map((d) => d.date), ["2026-12-25", "2027-01-01"]);
+  assert.equal(patch(["special-hours"]), null);
+  assert.equal(patch(["special-hours"], ["2026-12-25"]), null, "approving one of the two is not enough");
+  const approved = patch(["special-hours"], ["2026-12-25", "2027-01-01"])!;
+  assert.equal(approved.updateMask, "specialHours");
+  assert.deepEqual(approved.body.specialHours, { specialHourPeriods: [] }, "approved, it clears every holiday day on the listing");
+});
+
+test("holiday hours: when they are held back, the location's other fields still sync", () => {
+  const { diffs, patch } = holidaySync("2026-12-25 closed", "2026-12-25 closed; 2027-01-01 closed", {
+    phoneNumbers: { primaryPhone: "+1 604-555-9999" },
+    regularHours: { periods: toGbpHours(parseHours("Mo-Fr 09:00-17:00")) },
+  });
+  assert.deepEqual(diffs.map((d) => d.field), ["phone", "hours", "special-hours"]);
+  const held = patch(["phone", "hours", "special-hours"])!;
+  assert.equal(held.updateMask, "phoneNumbers,regularHours");
+  assert.equal(held.body.phoneNumbers?.primaryPhone, "+16045550142");
+  assert.ok(!("specialHours" in held.body));
+  assert.equal(patch(["phone", "hours", "special-hours"], ["2027-01-01"])!.updateMask, "phoneNumbers,regularHours,specialHours");
+});
+
+test("holiday hours: a day past midnight or open a full 24 hours is held, never sent on the wrong date", () => {
+  for (const day of ["2026-12-31 20:00-02:00", "2026-12-31 21:00-12:30", "2026-12-31 00:00-24:00"]) {
+    const { changes, hold, patch } = holidaySync(`2026-12-25 closed; ${day}`, "2026-12-25 closed", { phoneNumbers: { primaryPhone: "+1 604-555-9999" } });
+    assert.deepEqual(changes!.unsendable.map((d) => `${d.side} ${d.text}`), [`data ${day}`], day);
+    assert.equal(hold()?.reason, "unsendable", day);
+    assert.equal(patch(["phone", "special-hours"], ["2026-12-31"])!.updateMask, "phoneNumbers", `${day}: an approval does not waive it, and the phone still goes`);
+  }
+  assert.throws(() => toGbpSpecialHours(parseSpecialHours("2026-12-31 20:00-02:00")), /runs past midnight/);
+  assert.throws(() => toGbpSpecialHours(parseSpecialHours("2026-12-31 00:00-24:00")), /full 24 hours/);
+  // Closing at midnight fits on one date: Google takes 24:00 as the end of the day.
+  const { hold, patch } = holidaySync("2026-12-31 18:00-24:00; 2027-01-01 00:00-23:59", "");
+  assert.equal(hold(), null);
+  const sent = patch(["special-hours"])!.body.specialHours!.specialHourPeriods!;
+  assert.deepEqual(sent[0]!.closeTime, { hours: 24 });
+  assert.deepEqual(sent[0]!.endDate, sent[0]!.startDate);
+});
+
+test("holiday hours: a listing period from yesterday that ends this morning holds the update, across month and year ends", () => {
+  // Dec 31 20:00 to Jan 1 02:00 may still be in effect on Jan 1; an unrelated Jan 10 day must not replace it.
+  const newYear = holidaySync("2027-01-10 closed", [period("2026-12-31", "20:00", "2027-01-01", "02:00")], {}, "2027-01-01");
+  assert.equal(newYear.days!.from, "2027-01-01");
+  assert.deepEqual(newYear.changes!.unsendable, [{ side: "listing", text: "2026-12-31 20:00 to 2027-01-01 02:00", why: "ends on the next day" }]);
+  assert.equal(newYear.hold(["2026-12-31"])?.reason, "unsendable", "approving its removal does not waive it");
+  assert.equal(newYear.patch(["special-hours"], ["2026-12-31"]), null);
+
+  const monthEnd = holidaySync("2027-02-10 closed", [period("2027-01-31", "20:00", "2027-02-01", "02:00")], {}, "2027-02-01");
+  assert.equal(monthEnd.hold()?.reason, "unsendable");
+
+  // Two days later the period is over, and the addition goes.
+  const later = holidaySync("2027-01-10 closed", [period("2026-12-31", "20:00", "2027-01-01", "02:00")], {}, "2027-01-02");
+  assert.deepEqual(later.changes, { ...none, added: [{ date: "2027-01-10", ours: "closed", theirs: "" }] });
+  assert.deepEqual(sentDays(later.patch(["special-hours"])), ["2027-01-10"]);
+
+  // A closed day ignores its end date, so it is not a problem.
+  const closed = holidaySync("2027-01-10 closed", [{ ...period("2027-01-05", "00:00", "2027-01-06", "00:00"), closed: true }]);
+  assert.equal(closed.hold()?.reason, "removals");
+  assert.deepEqual([dayBefore("2027-01-01"), dayBefore("2026-03-01"), dayBefore("2028-03-01"), dayBefore("0000-00-00")], ["2026-12-31", "2026-02-28", "2028-02-29", "0000-00-00"]);
+});
+
+test("holiday hours: a comparison made for another row, another day or edited since is refused", () => {
+  // A clean comparison: Dec 25 and Jan 1 on both sides, and Feb 2 to add.
+  const { location, diffs, changes } = holidaySync("2026-12-25 closed; 2027-01-01 closed; 2027-02-02 closed", "2026-12-25 closed; 2027-01-01 closed");
+  assert.deepEqual(changes, { ...none, added: [{ date: "2027-02-02", ours: "closed", theirs: "" }] });
+  // The row then changes to Dec 25 only. Reusing the old comparison must not send a Dec 25-only list.
+  const changedRow = { ...location, specialHours: parseSpecialHours("2026-12-25 closed") };
+  assert.throws(() => buildPatch(changedRow, diffs, ["special-hours"], PAGE, "", TODAY), /no longer matches/);
+  assert.throws(() => buildPatch(changedRow, diffs, ["special-hours"], PAGE, "", TODAY, ["2027-01-01"]), /no longer matches/, "an approval does not skip the check");
+  assert.throws(() => buildPatch(location, diffs, ["special-hours"], PAGE, "", "2026-12-01"), /made for 2026-11-28/);
+  const edited = diffs.map((d) => (d.days ? { ...d, days: { ...d.days, added: [] } } : d));
+  assert.throws(() => buildPatch(location, edited, ["special-hours"], PAGE, "", TODAY), /no longer matches/);
+  assert.equal(buildPatch(changedRow, diffs, ["phone"], PAGE, "", TODAY), null, "out of scope, nothing to check");
+});
+
+test("holiday hours: a difference without the day-by-day comparison is refused, approved or not", () => {
+  const { location } = holidaySync("2026-12-25 closed", "");
+  const handMade = [{ field: "special-hours" as const, ours: "2026-12-25 closed", theirs: "2026-12-25 closed; 2027-01-01 closed" }];
+  assert.throws(() => buildPatch(location, handMade, ["special-hours"], PAGE, "", TODAY), /day-by-day comparison/);
+  assert.throws(() => buildPatch(location, handMade, ["special-hours"], PAGE, "", TODAY, ["2027-01-01"]), /day-by-day comparison/);
+  assert.equal(buildPatch(location, handMade, ["hours"], PAGE, "", TODAY), null);
+});
+
+test("holiday hours: removal approvals are read strictly and must point at one listing in the run", () => {
+  assert.deepEqual([...parseRemovalApprovals("van-kits=2027-01-03, van-kits=2027-01-02,van-mtp=2027-01-03,van-kits=2027-01-02")], [["van-kits", ["2027-01-02", "2027-01-03"]], ["van-mtp", ["2027-01-03"]]]);
+  for (const bad of ["", "van-kits", "van-kits=", "van-kits=Jan 2", "van-kits=2027-02-30", "=2027-01-02"]) assert.throws(() => parseRemovalApprovals(bad), /cannot read/, bad);
+  const a = makeLocation({ id: "a" });
+  const b = makeLocation({ id: "b", placeId: "ChIJ-b" });
+  const listings: GbpLocation[] = [{ name: "locations/1", storeCode: "a" }, { name: "locations/2", metadata: { placeId: "ChIJ-b" } }, { name: "locations/3", metadata: { placeId: "ChIJ-b" } }];
+  const matched = [{ location: a, listing: listings[0]! }, { location: b, listing: listings[1]! }];
+  assert.deepEqual(approvalProblems(parseRemovalApprovals("a=2027-01-01"), matched, listings), []);
+  assert.match(approvalProblems(parseRemovalApprovals("b=2027-01-01"), matched, listings).join(), /matches 2 listings/);
+  assert.match(approvalProblems(parseRemovalApprovals("c=2027-01-01"), matched, listings).join(), /c is not matched to a listing in this run/);
+  assert.match(approvalProblems(parseRemovalApprovals("a=2027-01-01"), matched, [...listings, { name: "locations/4", storeCode: "a" }]).join(), /matches 2 listings/);
 });
 
 // ---- listing health ----------------------------------------------------------
