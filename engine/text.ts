@@ -87,6 +87,12 @@ export function isIsoDate(value: string): boolean {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+/** The calendar day before an ISO date, across month and year ends. Anything that is not an ISO date is returned unchanged. */
+export function dayBefore(iso: string): string {
+  if (!isIsoDate(iso)) return iso;
+  return new Date(Date.parse(`${iso}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+}
+
 export function daysBetween(fromIso: string, toIso: string): number {
   const ms = Date.parse(`${toIso}T00:00:00Z`) - Date.parse(`${fromIso}T00:00:00Z`);
   return Math.round(ms / 86_400_000);

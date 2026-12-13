@@ -13,7 +13,7 @@ A location is found through its listing and through searches made near it, at le
 
 The same row produces the visible page, the structured data and the listing update, so the three cannot disagree with each other. What can still disagree is the row and the real world, which is what `verified_on` and `review_by` are for.
 
-`gbp diff` compares four things per location: phone, website link, regular hours and holiday hours (plus the address, for information). `gbp apply -- --yes` pushes phone, website link and hours. See [adapters.md](adapters.md) for what is pushed by default and what has to be asked for by name.
+`gbp diff` compares four things per location: phone, website link, regular hours and holiday hours (plus the address, for information). Holiday hours are compared day by day. `gbp apply -- --yes` pushes phone, website link and hours. See [adapters.md](adapters.md) for what is pushed by default and what has to be asked for by name.
 
 **Website link.** The link on each listing should go to that location's own page, not the home page. Set `listings.websiteParams` to add tracking parameters, so visits from listings can be told apart in your analytics:
 
@@ -35,10 +35,35 @@ From that one value:
 
 - the location page shows a "Holiday hours" table, with dates that have passed removed automatically
 - the structured data gets `specialOpeningHoursSpecification`
-- `gbp diff` shows whether the listing has the same days
+- `gbp diff` shows, day by day, whether the listing has the same days
 - `npm run mlseo gbp apply -- --yes --only special-hours` pushes them
 
-The push replaces every special day on the listing with the upcoming days in the data. Read the diff first: if the listing has a day the data lacks, add it to the row or it will be removed.
+The push replaces every special day on the listing with the days in the data, so a day the listing has and the data lacks would be deleted. `gbp diff` lists those days first, then the days that would be added and the days whose hours would change:
+
+```
+van-kits       special-hours, from 2026-11-28
+                        would be removed from the listing: 2027-01-02 closed
+                        held back: the update would remove 2027-01-02
+van-mtp        special-hours, from 2026-11-28
+                        would be removed from the listing: none
+                        would be added: 2026-12-24 10:00-15:00
+                        would change: 2026-12-26 from 10:00-14:00 to closed
+```
+
+Days are compared, and sent, from today in the time zone set in `mlseo.config.ts` so past dates are never sent to Google. For multi-timezone networks, set `site.timeZone` to your westernmost location's time zone. An overnight listing period that started yesterday evening and ends today still holds that location's holiday update back.
+
+`gbp apply` does not send holiday hours to a location where they would remove a day. That location's phone, website link and regular hours are still sent, because they are separate fields and cannot touch its holiday days. `reports/gbp-sync.md` lists every held-back location under "Held back". For each day:
+
+- If the listing is right, add the day to `special_hours` and run `gbp diff` again.
+- If the day should go, approve that location and date, and nothing else. The report gives the exact command, for example:
+
+  ```sh
+  npm run mlseo gbp apply -- --yes --only special-hours --location van-kits --allow-removals van-kits=2027-01-02
+  ```
+
+An approval counts only while the days that would be removed are exactly the ones approved. If the listing gains another day the data lacks before you run it, or an approved day is no longer on the listing, that location is held back again and the report says the removal set changed since the review.
+
+**Known limitation: holiday hours past midnight.** Business Profile takes each holiday period on its own date and shorter than 24 hours. The kit does not yet write a period that ends on the next day, so it holds back a location's holiday hours (and only those) when, from today on, the data has a day that closes at or before it opens (`20:00-02:00`) or is open a full 24 hours (`00:00-24:00`), or the listing has an active period that ends on the next day (including one that started yesterday evening and ends today). Closing at midnight (`18:00-24:00`) is fine. Change those locations' holiday hours on Business Profile by hand. Approving removals does not change this.
 
 ## Listing health
 

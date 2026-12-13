@@ -10,9 +10,10 @@
 // either GBP_ACCESS_TOKEN, or GBP_CLIENT_ID + GBP_CLIENT_SECRET + GBP_REFRESH_TOKEN.
 // Scope: https://www.googleapis.com/auth/business.manage
 
+import { isDeepStrictEqual } from "node:util";
 import { WEEK, isOvernight, upcomingSpecialHours } from "../hours";
 import { normalizePhone, samePhone } from "../load";
-import { slugify } from "../text";
+import { dayBefore, isIsoDate, slugify } from "../text";
 import type { HoursInterval, Location, SpecialDay, Weekday } from "../types";
 import type { Fetch } from "./searchConsole";
 
@@ -131,7 +132,40 @@ export function fromGbpSpecialHours(periods: GbpSpecialPeriod[] | undefined): Sp
   return days.sort((a, b) => a.date.localeCompare(b.date));
 }
 
+/**
+ * Why a special day cannot be sent as one Business Profile period on its own date, or null when
+ * it can. Google takes one period per date that is shorter than 24 hours (closing at 24:00 is
+ * allowed). A period past midnight would need an end date on the next day, which this kit
+ * does not write yet, so it is refused rather than sent with the wrong date.
+ */
+export function specialDayProblem(day: SpecialDay): string | null {
+  if (day.closed) return null;
+  if (day.opens === "00:00" && day.closes === "24:00") return "is open a full 24 hours; Google takes less than 24 hours per period";
+  if (isOvernight({ opens: day.opens!, closes: day.closes! })) return "runs past midnight";
+  return null;
+}
+
+/** The same for a period read from the listing, which can also end on the next day. */
+function listingPeriodProblem(period: GbpSpecialPeriod): string | null {
+  // For a closed day Google ignores the end date and the times.
+  if (period.closed) return null;
+  if (period.endDate && isoDate(period.endDate) !== isoDate(period.startDate)) return "ends on the next day";
+  return specialDayProblem(fromGbpSpecialHours([period])[0]!);
+}
+
+const periodText = (period: GbpSpecialPeriod) => {
+  const start = isoDate(period.startDate);
+  if (period.closed) return `${start} closed`;
+  const end = period.endDate ? isoDate(period.endDate) : start;
+  return end === start ? `${start} ${hhmm(period.openTime)}-${hhmm(period.closeTime)}` : `${start} ${hhmm(period.openTime)} to ${end} ${hhmm(period.closeTime)}`;
+};
+
+/** Business Profile periods for the given days. Throws for a day one period cannot hold (see specialDayProblem). */
 export function toGbpSpecialHours(days: SpecialDay[]): GbpSpecialPeriod[] {
+  for (const day of days) {
+    const problem = specialDayProblem(day);
+    if (problem) throw new Error(`${day.date} ${day.opens}-${day.closes} ${problem}, so it cannot be sent as Business Profile special hours.`);
+  }
   const date = (iso: string): GbpDate => {
     const [year, month, day] = iso.split("-").map(Number) as [number, number, number];
     return { year, month, day };
@@ -187,12 +221,97 @@ export function matchListings(locations: Location[], listings: GbpLocation[]): {
 
 export type SyncField = "phone" | "website" | "hours" | "special-hours" | "address";
 
+/** One special day, on one or both sides, in the form used in the special_hours column. */
+export interface SpecialDayChange {
+  date: string;
+  /** "closed" or "10:00-15:00" as the data has it. Empty when the data does not have the date. */
+  ours: string;
+  /** The same for the listing now. Empty when the listing does not have the date. */
+  theirs: string;
+}
+
+/** A day that one Business Profile period on its own date cannot hold. */
+export interface UnsendableDay {
+  side: "data" | "listing";
+  /** "2026-12-31 20:00-02:00", or "2026-12-31 20:00 to 2027-01-01 02:00" for a listing period that ends the next day. */
+  text: string;
+  /** Why, in words: "runs past midnight", "ends on the next day". */
+  why: string;
+}
+
+/**
+ * What a special-hours update would do to the listing. It travels with the difference, together
+ * with what it was computed from, so buildPatch can check it still holds before anything is sent.
+ */
+export interface SpecialHoursComparison {
+  /** The date the comparison was made for. */
+  today: string;
+  /** The first date compared and sent: `today`, so past dates are never sent. */
+  from: string;
+  /** The listing's special hour periods as they were read. */
+  listing: GbpSpecialPeriod[];
+  /** On the listing, not in the data. The update deletes these from the listing. */
+  removed: SpecialDayChange[];
+  /** In the data, not on the listing. */
+  added: SpecialDayChange[];
+  /** On both, with different hours, or closed on one side only. */
+  changed: SpecialDayChange[];
+  /** Days on either side that the update cannot send or replace correctly. While there are any, special hours are not sent. */
+  unsendable: UnsendableDay[];
+}
+
 export interface FieldDiff {
   field: SyncField;
   /** What the data says, in readable form. */
   ours: string;
   /** What the listing says now. */
   theirs: string;
+  /** Special hours only: the comparison day by day. */
+  days?: SpecialHoursComparison;
+}
+
+/** Each date from `from` on with its hours as text. A listing can hold two periods on one date. */
+function byDate(days: SpecialDay[], from: string): Map<string, string> {
+  const dates = new Map<string, string[]>();
+  for (const day of upcomingSpecialHours(days, from)) {
+    dates.set(day.date, [...(dates.get(day.date) ?? []), day.closed ? "closed" : `${day.opens}-${day.closes}`]);
+  }
+  return new Map([...dates].map(([date, texts]) => [date, texts.sort().join(", ")]));
+}
+
+/**
+ * Compare the data's special days with the listing's periods, date by date.
+ *
+ * Comparison and outbound updates start at `today` (in `site.timeZone`), so past dates are
+ * never sent to Google. An active overnight period on the listing that started yesterday and
+ * ends on or after `today` still holds the update back so it is not replaced mid-window.
+ */
+export function compareSpecialHours(ours: SpecialDay[], listing: GbpSpecialPeriod[], today: string): SpecialHoursComparison {
+  const from = today;
+  const yesterday = dayBefore(today);
+  const data = byDate(ours, from);
+  const theirs = byDate(fromGbpSpecialHours(listing), from);
+  const comparison: SpecialHoursComparison = { today, from, listing: structuredClone(listing), removed: [], added: [], changed: [], unsendable: [] };
+  for (const date of [...new Set([...data.keys(), ...theirs.keys()])].sort()) {
+    const day = { date, ours: data.get(date) ?? "", theirs: theirs.get(date) ?? "" };
+    if (!data.has(date)) comparison.removed.push(day);
+    else if (!theirs.has(date)) comparison.added.push(day);
+    else if (day.ours !== day.theirs) comparison.changed.push(day);
+  }
+  for (const day of upcomingSpecialHours(ours, from)) {
+    const why = specialDayProblem(day);
+    if (why) comparison.unsendable.push({ side: "data", text: `${day.date} ${day.opens}-${day.closes}`, why });
+  }
+  for (const period of listing) {
+    const start = isoDate(period.startDate);
+    if (start >= from) {
+      const why = listingPeriodProblem(period);
+      if (why) comparison.unsendable.push({ side: "listing", text: periodText(period), why });
+    } else if (!period.closed && start === yesterday && period.endDate && isoDate(period.endDate) >= from) {
+      comparison.unsendable.push({ side: "listing", text: periodText(period), why: "ends on the next day" });
+    }
+  }
+  return comparison;
 }
 
 /** A URL reduced to what matters for comparison: lower-case, no fragment, no trailing slash on the path. */
@@ -230,10 +349,13 @@ export function diffListing(location: Location, listing: GbpLocation, pageUrl: s
     if (ours !== theirs) diffs.push({ field: "hours", ours, theirs: listing.regularHours?.periods ? theirs : "(none)" });
   }
   if (location.status === "open") {
-    // Only dates that have not passed are compared; old holidays on either side are noise.
-    const ours = specialHoursText(upcomingSpecialHours(location.specialHours, today));
-    const theirs = specialHoursText(upcomingSpecialHours(fromGbpSpecialHours(listing.specialHours?.specialHourPeriods), today));
-    if (ours !== theirs) diffs.push({ field: "special-hours", ours: ours || "(none)", theirs: theirs || "(none)" });
+    // Old holidays on either side are noise. compareSpecialHours says where "old" begins.
+    const days = compareSpecialHours(location.specialHours, listing.specialHours?.specialHourPeriods ?? [], today);
+    if (days.removed.length + days.added.length + days.changed.length > 0) {
+      const ours = specialHoursText(upcomingSpecialHours(location.specialHours, days.from));
+      const theirs = specialHoursText(upcomingSpecialHours(fromGbpSpecialHours(days.listing), days.from));
+      diffs.push({ field: "special-hours", ours: ours || "(none)", theirs: theirs || "(none)", days });
+    }
   }
   const oursAddress = [...addressLines(location), location.city, location.region, location.postalCode, location.country].join(", ");
   const theirsAddress = flatAddress(listing.storefrontAddress);
@@ -248,17 +370,55 @@ export interface ListingPatch {
   body: Partial<GbpLocation>;
 }
 
+/** Why a location's special hours are not sent this time. */
+export type SpecialHoursHold =
+  | { reason: "unsendable"; days: UnsendableDay[] }
+  | { reason: "removals"; removed: SpecialDayChange[] }
+  | { reason: "removals-changed"; removed: SpecialDayChange[]; approved: string[] };
+
+/**
+ * Whether a location's special-hours update may be sent. Returns why it is held back, or null
+ * when it may go, when special hours are not among the chosen fields, or when they do not differ.
+ *
+ * It throws when the difference carries no comparison, or when the comparison no longer matches
+ * the row and the date given now (made for another row or day, or edited since). Either way
+ * nobody has seen what the update would delete. An approval does not skip this.
+ *
+ * Held back, in this order:
+ * - "unsendable": a day on either side that one period on its own date cannot hold. Always held.
+ * - "removals": a listing day the data does not have, with no approval.
+ * - "removals-changed": `approvedRemovals` is not exactly the set of dates the update would
+ *   remove now. A new removal, or an approved date that is no longer one, needs a fresh review.
+ */
+export function specialHoursHold(location: Location, diffs: FieldDiff[], fields: SyncField[], today: string, approvedRemovals: string[] = []): SpecialHoursHold | null {
+  const diff = diffs.find((d) => d.field === "special-hours");
+  if (!diff || !fields.includes("special-hours")) return null;
+  if (!diff.days) throw new Error("The special-hours difference has no day-by-day comparison. Make it with diffListing.");
+  if (diff.days.today !== today) throw new Error(`The special-hours comparison for ${location.id} was made for ${diff.days.today}, not ${today}. Make the difference again.`);
+  const current = compareSpecialHours(location.specialHours, diff.days.listing, today);
+  if (!isDeepStrictEqual(current, diff.days)) throw new Error(`The special-hours comparison for ${location.id} no longer matches its holiday hours. Make the difference again.`);
+  if (current.unsendable.length > 0) return { reason: "unsendable", days: current.unsendable };
+  const removing = current.removed.map((d) => d.date);
+  const approved = [...new Set(approvedRemovals)].sort();
+  if (approved.length === 0) return removing.length === 0 ? null : { reason: "removals", removed: current.removed };
+  return isDeepStrictEqual(removing, approved) ? null : { reason: "removals-changed", removed: current.removed, approved };
+}
+
 /**
  * The PATCH that makes the listing agree with the row, for the chosen fields.
  * Two fields are only included when asked for by name. The address, because Google may
  * ask the business to verify again after an address change. Special hours, because the
  * update replaces every special day on the listing, including ones the data does not have.
+ * Special hours are also left out while specialHoursHold holds them back, and the checks it
+ * makes can throw. `approvedRemovals` are this location's approved dates. Other fields are unaffected.
  */
-export function buildPatch(location: Location, diffs: FieldDiff[], fields: SyncField[], pageUrl: string, websiteParams = "", today = "0000-00-00"): ListingPatch | null {
+export function buildPatch(location: Location, diffs: FieldDiff[], fields: SyncField[], pageUrl: string, websiteParams = "", today = "0000-00-00", approvedRemovals: string[] = []): ListingPatch | null {
   const body: Partial<GbpLocation> = {};
   const mask: string[] = [];
+  const held = specialHoursHold(location, diffs, fields, today, approvedRemovals) !== null;
   for (const diff of diffs) {
     if (!fields.includes(diff.field)) continue;
+    if (diff.field === "special-hours" && held) continue;
     if (diff.field === "phone") {
       body.phoneNumbers = { primaryPhone: location.phone };
       mask.push("phoneNumbers");
@@ -269,7 +429,7 @@ export function buildPatch(location: Location, diffs: FieldDiff[], fields: SyncF
       body.regularHours = { periods: toGbpHours(location.hours) };
       mask.push("regularHours");
     } else if (diff.field === "special-hours") {
-      // This replaces every special day on the listing with the upcoming days in the data.
+      // This replaces every special day on the listing with the data's days from today onward.
       body.specialHours = { specialHourPeriods: toGbpSpecialHours(upcomingSpecialHours(location.specialHours, today)) };
       mask.push("specialHours");
     } else {
@@ -284,6 +444,39 @@ export function buildPatch(location: Location, diffs: FieldDiff[], fields: SyncF
     }
   }
   return mask.length > 0 ? { updateMask: mask.join(","), body } : null;
+}
+
+/**
+ * Read the value of --allow-removals: "van-kits=2027-01-02,van-mtp=2027-01-03". One location id
+ * and one date per pair, as many pairs as needed. Throws on anything else.
+ */
+export function parseRemovalApprovals(text: string): Map<string, string[]> {
+  const approvals = new Map<string, string[]>();
+  for (const raw of text.split(",")) {
+    const pair = raw.trim();
+    const match = /^([^=\s]+)=(\S+)$/.exec(pair);
+    if (!match || !isIsoDate(match[2]!)) throw new Error(`cannot read "${pair}" in --allow-removals (expected location-id=2027-01-02)`);
+    const id = match[1]!;
+    approvals.set(id, [...new Set([...(approvals.get(id) ?? []), match[2]!])].sort());
+  }
+  return approvals;
+}
+
+/** Approvals that cannot be tied to exactly one listing in this run. Any of them stops the run before anything is sent. */
+export function approvalProblems(approvals: Map<string, string[]>, matched: { location: Location; listing: GbpLocation }[], listings: GbpLocation[]): string[] {
+  const problems: string[] = [];
+  for (const id of approvals.keys()) {
+    const pair = matched.find((m) => m.location.id === id);
+    if (!pair) {
+      problems.push(`${id} is not matched to a listing in this run, so removals cannot be approved for it.`);
+      continue;
+    }
+    const byStoreCode = listings.filter((g) => g.storeCode === id);
+    const placeId = pair.location.placeId;
+    const candidates = byStoreCode.length > 0 ? byStoreCode : listings.filter((g) => placeId !== undefined && g.metadata?.placeId === placeId);
+    if (candidates.length > 1) problems.push(`${id} matches ${candidates.length} listings (${candidates.map((g) => g.name).join(", ")}), so removals cannot be approved for it. Give each listing its own store code.`);
+  }
+  return problems;
 }
 
 export async function applyPatch(fetcher: Fetch, token: string, listingName: string, patch: ListingPatch): Promise<void> {

@@ -7,12 +7,18 @@ import { join } from "node:path";
 import config from "../mlseo.config";
 import {
   applyPatch,
+  approvalProblems,
   buildPatch,
   diffListing,
   gbpAccessToken,
   listGbpLocations,
   listingToRow,
   matchListings,
+  parseRemovalApprovals,
+  specialHoursHold,
+  type SpecialDayChange,
+  type SpecialHoursComparison,
+  type SpecialHoursHold,
   type SyncField,
 } from "../engine/adapters/businessProfile";
 import { geminiEngine, openAiEngine, perplexityEngine } from "../engine/adapters/answerEngines";
@@ -35,7 +41,7 @@ import { sitemapEntries } from "../engine/output";
 import { liveLocations, paths } from "../engine/plan";
 import { auditReport, checkReport, consoleSummary, countsText, findingsMarkdown, linksMarkdown, planMarkdown } from "../engine/report";
 import { errorCount, loadSite } from "../engine/site";
-import type { Finding } from "../engine/types";
+import type { Finding, Location } from "../engine/types";
 
 const root = process.cwd();
 const reportsDir = join(root, "reports");
@@ -490,13 +496,52 @@ async function entity(): Promise<void> {
   console.log(`${brand.sameAs.length} brand profiles listed, ${matches.length} Wikidata entries with this name, ${withProfiles.length} of ${open.length} locations list their own profiles  ->  reports/entity.md`);
 }
 
+/** The options each gbp command takes, and whether each takes a value. Anything else is refused. */
+const GBP_OPTIONS: Record<string, Record<string, boolean>> = {
+  import: {},
+  diff: { only: true, location: true },
+  apply: { yes: false, only: true, location: true, "allow-removals": true },
+};
+const SYNC_FIELDS: SyncField[] = ["phone", "website", "hours", "special-hours", "address"];
+
+/** The gbp arguments, checked before anything is read or written. An option gbp would ignore is an error. */
+function gbpArgs() {
+  const explicit = args[1] !== undefined && !args[1].startsWith("--");
+  const sub = explicit ? args[1]! : "diff";
+  const allowed = GBP_OPTIONS[sub];
+  if (!allowed) throw new Error(`Unknown command "gbp ${sub}". Use gbp diff, gbp apply or gbp import.`);
+  const given = new Map<string, string>();
+  const rest = args.slice(explicit ? 2 : 1);
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]!;
+    const name = arg.slice(2);
+    if (!arg.startsWith("--") || !(name in allowed)) {
+      const valid = Object.keys(allowed).map((o) => `--${o}`);
+      throw new Error(`gbp ${sub} does not take "${arg}". ${valid.length > 0 ? `It takes ${valid.join(", ")}.` : "It takes no options."}`);
+    }
+    if (given.has(name)) throw new Error(`--${name} is given twice. Give it once${allowed[name] ? ", with the values separated by commas" : ""}.`);
+    if (!allowed[name]) {
+      given.set(name, "");
+      continue;
+    }
+    const value = rest[++i];
+    if (value === undefined || value.startsWith("--")) throw new Error(`--${name} needs a value.`);
+    given.set(name, value);
+  }
+  const only = (given.get("only") ?? "phone,website,hours").split(",").map((f) => f.trim()) as SyncField[];
+  const unknown = only.filter((f) => !SYNC_FIELDS.includes(f));
+  if (unknown.length > 0) throw new Error(`--only does not know "${unknown.join(", ")}". Choose from ${SYNC_FIELDS.join(", ")}.`);
+  const approvals = given.has("allow-removals") ? parseRemovalApprovals(given.get("allow-removals")!) : new Map<string, string[]>();
+  if (approvals.size > 0 && !only.includes("special-hours")) throw new Error("--allow-removals approves the removal of holiday days. Add --only special-hours.");
+  return { sub, only, location: given.get("location"), approvals, apply: sub === "apply" && given.has("yes") };
+}
+
 async function gbp(): Promise<void> {
-  const sub = args[1] ?? "diff";
-  const account = need("GBP_ACCOUNT");
-  const token = await gbpAccessToken(fetcher);
-  const remote = await listGbpLocations(fetcher, token, account);
+  const { sub, only, location: onlyLocation, approvals, apply } = gbpArgs();
 
   if (sub === "import") {
+    const account = need("GBP_ACCOUNT");
+    const remote = await listGbpLocations(fetcher, await gbpAccessToken(fetcher), account);
     const site = loadSite();
     const rows = remote.map((listing) => listingToRow(listing, site.dataset.brand.name, new Date().toISOString().slice(0, 10)));
     const file = write(join(root, "data"), "locations.from-gbp.csv", toCsv(LOCATION_COLUMNS, rows));
@@ -506,37 +551,166 @@ async function gbp(): Promise<void> {
   }
 
   const site = loadSite();
-  const { matched, unmatchedRows, unmatchedListings } = matchListings(liveLocations(site.dataset).filter((l) => l.status !== "coming-soon"), remote);
-  const only = (option("only") ?? "phone,website,hours").split(",").map((f) => f.trim()) as SyncField[];
-  const apply = sub === "apply" && flag("yes");
-  const lines = ["# Google Business Profile sync", "", `${matched.length} rows matched to listings. Fields in scope: ${only.join(", ")}.`, ""];
+  const inRun = liveLocations(site.dataset).filter((l) => l.status !== "coming-soon");
+  if (onlyLocation && !inRun.some((l) => l.id === onlyLocation)) throw new Error(`--location ${onlyLocation}: no location in the data with that id can be synced. Check the id column.`);
+  const account = need("GBP_ACCOUNT");
+  const token = await gbpAccessToken(fetcher);
+  const remote = await listGbpLocations(fetcher, token, account);
+  const all = matchListings(inRun, remote);
+  const chosen = (l: Location) => !onlyLocation || l.id === onlyLocation;
+  const matched = all.matched.filter((m) => chosen(m.location));
+  const unmatchedRows = all.unmatchedRows.filter(chosen);
+  // With --location, the other listings belong to other rows, not to no row.
+  const unmatchedListings = onlyLocation ? [] : all.unmatchedListings;
+  const problems = approvalProblems(approvals, matched, remote);
+  if (problems.length > 0) throw new Error(`Nothing was sent. ${problems.join(" ")}`);
+
+  const counts = { requested: 0, submitted: 0, held: 0 };
+  const holds: { location: Location; hold: SpecialHoursHold }[] = [];
+  const body: string[] = [];
   let differing = 0;
-  let updated = 0;
+  let failure = "";
   for (const { location, listing } of matched) {
     const pageUrl = absolute(site, paths.location(location));
     const diffs = diffListing(location, listing, pageUrl, site.config.listings.websiteParams, site.today);
     if (diffs.length === 0) continue;
     differing++;
-    lines.push(`## ${location.name} (${location.id})`, "", "| Field | Data | Listing now | Action |", "| --- | --- | --- | --- |");
-    for (const diff of diffs) {
-      const inScope = only.includes(diff.field);
-      lines.push(`| ${diff.field} | ${diff.ours} | ${diff.theirs} | ${!inScope ? "not in scope" : apply ? "updated" : "would update"} |`);
-      console.log(`${location.id.padEnd(14)} ${diff.field.padEnd(8)} data: ${diff.ours}\n${" ".repeat(24)}listing: ${diff.theirs}`);
+    const approved = approvals.get(location.id) ?? [];
+    const hold = specialHoursHold(location, diffs, only, site.today, approved);
+    const patch = buildPatch(location, diffs, only, pageUrl, site.config.listings.websiteParams, site.today, approved);
+    if (diffs.some((d) => only.includes(d.field))) counts.requested++;
+    if (hold) {
+      counts.held++;
+      holds.push({ location, hold });
     }
-    lines.push("");
-    const patch = buildPatch(location, diffs, only, pageUrl, site.config.listings.websiteParams, site.today);
-    if (apply && patch) {
-      await applyPatch(fetcher, token, listing.name, patch);
-      updated++;
+    let outcome = "would be submitted";
+    if (patch && apply) {
+      if (failure) outcome = "not sent: an earlier update failed";
+      else {
+        try {
+          await applyPatch(fetcher, token, listing.name, patch);
+          counts.submitted++;
+          outcome = "submitted";
+        } catch (error) {
+          failure = `${location.id}: ${(error as Error).message}`;
+          outcome = "failed, see the end of the report";
+        }
+      }
+    } else if (patch) counts.submitted++;
+
+    body.push(`## ${location.name} (${location.id})`, "", "| Field | Data | Listing now | Action |", "| --- | --- | --- | --- |");
+    for (const diff of diffs) {
+      const action = !only.includes(diff.field) ? "not in scope" : diff.field === "special-hours" && hold ? "held back, see below" : outcome;
+      body.push(`| ${diff.field} | ${diff.ours} | ${diff.theirs} | ${action} |`);
+      if (diff.days) console.log(`${location.id.padEnd(14)} ${diff.field}, from ${diff.days.from}\n${specialDaysLines(diff.days).map((line) => " ".repeat(24) + line).join("\n")}`);
+      else console.log(`${location.id.padEnd(14)} ${diff.field.padEnd(8)} data: ${diff.ours}\n${" ".repeat(24)}listing: ${diff.theirs}`);
+    }
+    body.push("");
+    const days = diffs.find((d) => d.field === "special-hours")?.days;
+    if (days) body.push(...specialDaysMarkdown(days), "");
+    if (hold) {
+      body.push(holdParagraph(hold), "");
+      console.log(`${" ".repeat(24)}held back: ${holdSummary(hold)}`);
+    } else if (days && only.includes("special-hours") && days.removed.length > 0) {
+      body.push(`**Removal approved.** ${dayList(days.removed)} ${apply ? "was submitted for removal" : "would be submitted for removal"}, as approved with --allow-removals.`, "");
+      console.log(`${" ".repeat(24)}removal approved with --allow-removals`);
     }
   }
+
+  const would = apply ? "Submitted" : "Would be submitted";
+  const lines = [
+    "# Google Business Profile sync",
+    "",
+    `Fields in scope: ${only.join(", ")}.${onlyLocation ? ` Only ${onlyLocation}.` : ""}${approvals.size > 0 ? ` Removals approved: ${[...approvals].map(([id, dates]) => `${id} ${dates.join(", ")}`).join("; ")}.` : ""}`,
+    "",
+    `| Matched | Requested | ${would} | Held back |`,
+    "| --- | --- | --- | --- |",
+    `| ${matched.length} | ${counts.requested} | ${counts.submitted} | ${counts.held} |`,
+    "",
+    "Requested: locations where a field in scope differs. Held back: locations whose holiday hours were not sent; their other fields go as shown below.",
+    ...(apply ? ["Submitted: handed to Google, which reviews each edit before it shows and can reject it. Run `npm run mlseo gbp diff` later to see what changed."] : []),
+    "",
+    ...body,
+  ];
+  if (holds.length > 0) lines.push(...heldSection(holds, apply));
+  if (failure) lines.push("## Stopped", "", `Sending stopped after an error at ${failure}`, "", `${counts.submitted} update${counts.submitted === 1 ? " was" : "s were"} submitted before it. Run \`npm run mlseo gbp diff\` to see what is still different before trying again.`, "");
   if (unmatchedRows.length > 0) lines.push("## Rows with no listing", "", ...unmatchedRows.map((l) => `- ${l.id} (${l.name}): set the listing's store code to "${l.id}", or put its place id in place_id.`), "");
   if (unmatchedListings.length > 0) lines.push("## Listings with no row", "", ...unmatchedListings.map((g) => `- ${g.title ?? g.name} (${g.storeCode ?? "no store code"})`), "");
   write(reportsDir, "gbp-sync.md", lines.join("\n"));
-  console.log(`\n${matched.length} matched, ${differing} with differences, ${unmatchedRows.length} rows and ${unmatchedListings.length} listings unmatched  ->  reports/gbp-sync.md`);
-  if (apply) console.log(`Updated ${updated} listings. Google reviews edits before they show, which can take a few days.`);
-  else if (sub === "apply") console.log("Nothing was changed. Add --yes to push these values to Google Business Profile.");
-  else if (differing > 0) console.log("Nothing was changed. To push the data's values: npm run mlseo gbp apply -- --yes");
+
+  console.log(`\n${matched.length} matched, ${counts.requested} requested, ${counts.submitted} ${apply ? "submitted" : "would be submitted"}, ${counts.held} held back  ->  reports/gbp-sync.md`);
+  console.log(`${differing} with differences, ${unmatchedRows.length} rows and ${unmatchedListings.length} listings unmatched.`);
+  if (holds.length > 0) console.log("Holiday hours were held back where they would remove a day or cannot be sent. What to do is at the end of reports/gbp-sync.md.");
+  if (failure) {
+    console.error(`Sending stopped after an error at ${failure}`);
+    console.error(`${counts.submitted} update${counts.submitted === 1 ? " was" : "s were"} submitted before it. Run gbp diff to see what is still different before trying again.`);
+  } else if (apply) console.log(`Submitted ${counts.submitted} update${counts.submitted === 1 ? "" : "s"}. Google reviews each edit before it shows, which can take a few days, and can reject it.`);
+  else if (sub === "apply") console.log("Nothing was submitted. Add --yes to send these updates to Google Business Profile.");
+  else if (differing > 0) console.log("Nothing was submitted. To send the data's values: npm run mlseo gbp apply -- --yes");
+  // 0: preview, or every requested update submitted. 2: an apply that held something back. 1: a failure.
+  process.exitCode = failure ? 1 : apply && counts.held > 0 ? 2 : 0;
+}
+
+/** "2027-01-01" or "2026-12-31 and 2027-01-01" or "2026-12-24, 2026-12-31 and 2027-01-01". */
+function dayList(days: { date: string }[] | string[]): string {
+  const dates = days.map((d) => (typeof d === "string" ? d : d.date));
+  return dates.length < 2 ? dates.join("") || "nothing" : `${dates.slice(0, -1).join(", ")} and ${dates[dates.length - 1]}`;
+}
+
+/** The command that approves exactly the days a location's update would remove now. */
+const approvalCommand = (id: string, removed: SpecialDayChange[]) =>
+  `npm run mlseo gbp apply -- --yes --only special-hours --location ${id} --allow-removals ${removed.map((d) => `${id}=${d.date}`).join(",")}`;
+
+function holdSummary(hold: SpecialHoursHold): string {
+  if (hold.reason === "unsendable") return hold.days.map((d) => `${d.text} ${d.side === "data" ? "in the data" : "on the listing"} ${d.why}`).join("; ");
+  if (hold.reason === "removals") return `the update would remove ${dayList(hold.removed)}`;
+  return `the days to remove changed since the review (approved ${dayList(hold.approved)}, now ${dayList(hold.removed)})`;
+}
+
+function holdParagraph(hold: SpecialHoursHold): string {
+  if (hold.reason === "unsendable") {
+    return "**Holiday hours held back.** Business Profile takes each holiday period on its own date and shorter than 24 hours, and this kit does not write periods that run past midnight. Sending could put a wrong date or time on the listing, or delete a period that may still be in effect. Change this location's holiday hours on Business Profile by hand. Approving removals does not change this.";
+  }
+  if (hold.reason === "removals") return `**Holiday hours held back.** The update would remove ${dayList(hold.removed)} from the listing. See "Held back" at the end.`;
+  return `**Holiday hours held back: the days to remove changed since the review.** Approved: ${dayList(hold.approved)}. The update would now remove: ${dayList(hold.removed)}. Check the list again and approve exactly those dates.`;
+}
+
+function heldSection(holds: { location: Location; hold: SpecialHoursHold }[], apply: boolean): string[] {
+  return [
+    "## Held back",
+    "",
+    `Holiday hours ${apply ? "were not" : "would not be"} sent to these locations. Their other fields go as shown above.`,
+    "",
+    ...holds.map(({ location, hold }) => {
+      const head = `- ${location.name} (${location.id}): ${holdSummary(hold)}.`;
+      if (hold.reason === "unsendable") return `${head} Change its holiday hours on Business Profile by hand.`;
+      return `${head} If ${hold.removed.length === 1 ? "that day" : "those days"} should go: \`${approvalCommand(location.id, hold.removed)}\``;
+    }),
+    "",
+    "For a day that would be removed, find out which side is right. If the listing is right, add the day to `special_hours` and run `npm run mlseo gbp diff` again. If it should go, use the command shown. An approval covers only the location and dates it names, and only while those are exactly the days that would be removed.",
+    "",
+  ];
+}
+
+/** The holiday hours comparison for the terminal, with removals on the first line. */
+function specialDaysLines(days: SpecialHoursComparison): string[] {
+  return [
+    `would be removed from the listing: ${days.removed.length === 0 ? "none" : days.removed.map((d) => `${d.date} ${d.theirs}`).join("; ")}`,
+    ...(days.added.length > 0 ? [`would be added: ${days.added.map((d) => `${d.date} ${d.ours}`).join("; ")}`] : []),
+    ...(days.changed.length > 0 ? [`would change: ${days.changed.map((d) => `${d.date} from ${d.theirs} to ${d.ours}`).join("; ")}`] : []),
+    ...(days.unsendable.length > 0 ? [`cannot be sent: ${days.unsendable.map((d) => `${d.text} ${d.side === "data" ? "in the data" : "on the listing"} ${d.why}`).join("; ")}`] : []),
+  ];
+}
+
+/** The holiday hours comparison for the report, with removals in their own list first. */
+function specialDaysMarkdown(days: SpecialHoursComparison): string[] {
+  const out = [`Holiday hours from ${days.from} on:`, ""];
+  if (days.removed.length === 0) out.push("- Nothing would be removed from the listing.", "");
+  else out.push("**Would be removed from the listing** (on the listing, not in the data):", "", ...days.removed.map((d) => `- ${d.date} ${d.theirs}`), "");
+  if (days.added.length > 0) out.push("Would be added to the listing:", "", ...days.added.map((d) => `- ${d.date} ${d.ours}`), "");
+  if (days.changed.length > 0) out.push("Would change on the listing:", "", ...days.changed.map((d) => `- ${d.date}: ${d.theirs} now, ${d.ours} in the data`), "");
+  if (days.unsendable.length > 0) out.push("**Cannot be sent** (one holiday period per date cannot hold these):", "", ...days.unsendable.map((d) => `- ${d.side === "data" ? "In the data" : "On the listing"}: ${d.text}, ${d.why}`), "");
+  return out.slice(0, -1);
 }
 
 const HELP = `mlseo: programmatic SEO for businesses with real locations
@@ -560,8 +734,11 @@ Connected services (each needs keys in .env)
   entity             Look the brand up on Wikidata and list which locations have their own profiles (no key needed)
   live               Compare your existing website's location pages with the data, and check AI crawler access  [--location id]
   listings           Compare each location with its public Google listing, with rating and review counts (read only)
-  gbp diff           Show where Business Profile listings differ from the data
-  gbp apply --yes    Push phone, website link and hours to the listings   [--only phone,website,hours,special-hours,address]
+  gbp diff           Show where Business Profile listings differ from the data, with holiday hours day by day  [--only ...] [--location id]
+  gbp apply --yes    Submit phone, website link and hours to the listings   [--only phone,website,hours,special-hours,address] [--location id]
+                     Holiday hours are held back where they would remove a day from a listing, or where a day runs past
+                     midnight. Approve exact removals per location: --allow-removals van-kits=2027-01-02,van-mtp=2027-01-03
+                     Exit code: 0 when everything requested was submitted (and for diff), 2 when something was held back, 1 on an error
   gbp import         Write your existing listings to data/locations.from-gbp.csv
 
 Options

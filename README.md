@@ -117,8 +117,9 @@ The reports are committed here so you can read them first: [pre-build check](doc
 | `npm run answers` | Asks AI assistants what a customer would ask near each location. Writes `reports/answers.md`. |
 | `npm run mlseo entity` | Looks the brand up on Wikidata and lists which locations have their own profiles. No key needed. |
 | `npm run mlseo listings` | Compares each location with its public Google listing, with rating and review counts. Read only. |
-| `npm run mlseo gbp diff` | Shows where your Business Profile listings differ from the data. |
-| `npm run mlseo gbp apply -- --yes` | Pushes phone, website link and hours from the data to the listings. |
+| `npm run mlseo gbp diff` | Shows where your Business Profile listings differ from the data, with holiday hours day by day. `--location <id>` for one location. |
+| `npm run mlseo gbp apply -- --yes` | Submits phone, website link and hours from the data to the listings. Exit code 0 when all was submitted, 2 when something was held back, 1 on an error. |
+| `npm run mlseo gbp apply -- --yes --only special-hours` | Submits holiday hours. A location where that would remove a day from the listing is held back until you approve that location and date, for example `--allow-removals van-kits=2027-01-02`. |
 | `npm run mlseo gbp import` | Writes your existing listings to a starter locations file. |
 | `npm run mlseo live` | Compares the location pages of your existing website with the data, and checks AI crawler access. |
 | `npm run mlseo index-status` | Asks Google Search Console which pages are indexed and reports what changed. |
@@ -241,6 +242,8 @@ export default defineConfig({
 - **No review stars in the markup.** Google does not show review stars for a business's own reviews of itself on its own site, so `aggregateRating` is left out on purpose. Ratings are tracked in the listing report instead.
 - **No "service in city" pages for cities without a location.** That page type is the fastest way to have a real business treated as spam.
 - **Holiday hours and the address are never pushed to Google by default.** A holiday-hours update replaces every special day on the listing, and an address change can trigger re-verification. Both need to be asked for by name.
+- **A holiday-hours update that would delete a day is held back, not the whole location.** If the listing has an upcoming holiday the data does not, sending would delete it, so that location's holiday hours wait until the day is added to the data or its removal is approved for that location and date (`--allow-removals van-kits=2027-01-02`). An approval lapses if the days to remove change before it is used. Its phone, website link and regular hours still go: they are separate fields and cannot touch the holiday days.
+- **Holiday hours past midnight are held back, not sent.** Business Profile wants each holiday period on its own date, and the kit does not write periods that end on the next day yet, so a location with one (in the data from today onward, or on the listing including an overnight period still running today) keeps its holiday hours until they are changed by hand. Holiday dates are compared and sent from today in `site.timeZone` so past dates are never sent to Google (for multi-timezone networks, set `site.timeZone` to your westernmost location's time zone).
 - **No "AI visibility score".** Nobody outside the AI companies knows how an assistant weighs its sources, so a number out of 100 would be invented. The kit reports what can be checked: a crawler is blocked or not, a location was named or not. The reasoning is in [docs/ai-search.md](docs/ai-search.md).
 - **The assistant connection cannot write.** Facts flow from the data folder outward. An assistant can read them and check pages, and a person decides what is published.
 
@@ -259,7 +262,7 @@ export default defineConfig({
 ## Development
 
 ```sh
-npm test            # 108 tests, no network
+npm test            # 124 tests, no network
 npm run typecheck
 npm run dev         # live preview while you edit templates
 ```
